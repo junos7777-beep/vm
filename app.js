@@ -469,6 +469,28 @@
     }
   }
 
+  function drawVideoFrame(video, w, h) {
+    try {
+      const maxSide = 260;
+      const scale = Math.min(1, maxSide / Math.max(w, h));
+      const cw = Math.max(1, Math.round(w * scale));
+      const ch = Math.max(1, Math.round(h * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, cw, ch);
+      const s = Math.min(cw / w, ch / h);
+      const dw = w * s;
+      const dh = h * s;
+      ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+      return { dataUrl: canvas.toDataURL('image/jpeg', 0.65), black: isMostlyBlack(ctx, cw, ch) };
+    } catch (_) {
+      return null;
+    }
+  }
+
   function seekAndDraw(video, target, w, h) {
     return new Promise((resolve) => {
       let settled = false;
@@ -477,65 +499,44 @@
         settled = true;
         resolve(val);
       };
-      const draw = () => {
-        try {
-          const maxSide = 280;
-          const scale = Math.min(1, maxSide / Math.max(w, h));
-          const cw = Math.max(1, Math.round(w * scale));
-          const ch = Math.max(1, Math.round(h * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = cw;
-          canvas.height = ch;
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          ctx.fillStyle = '#000';
-          ctx.fillRect(0, 0, cw, ch);
-          const s = Math.min(cw / w, ch / h);
-          const dw = w * s;
-          const dh = h * s;
-          ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
-          finish({ dataUrl: canvas.toDataURL('image/jpeg', 0.68), black: isMostlyBlack(ctx, cw, ch) });
-        } catch (_) {
-          finish(null);
-        }
-      };
-      const triggerDraw = () => {
-        if (typeof video.requestVideoFrameCallback === 'function') {
-          video.requestVideoFrameCallback(() => draw());
-        } else {
-          requestAnimationFrame(draw);
-        }
-      };
+      const draw = () => finish(drawVideoFrame(video, w, h));
       const onSeeked = () => {
         video.removeEventListener('seeked', onSeeked);
-        triggerDraw();
+        draw();
       };
       video.addEventListener('seeked', onSeeked, { once: true });
       try {
         video.currentTime = target;
       } catch (_) {
-        setTimeout(triggerDraw, 16);
+        draw();
       }
       setTimeout(() => {
         video.removeEventListener('seeked', onSeeked);
         if (video.readyState >= 2) draw();
         else finish(null);
-      }, 1800);
+      }, 1500);
     });
   }
 
   async function captureThumb(video, duration, w, h) {
-    const firstTarget = duration > 0.5 ? Math.min(0.15, Math.max(0.03, duration * 0.05)) : 0.03;
-    const clamped1 = Math.min(firstTarget, Math.max(0, duration - 0.02));
-    const first = await seekAndDraw(video, clamped1, w, h);
+    // 1) 시크 없이 첫 프레임(readyState >= 2, loadeddata)을 즉시 캡처 (가장 빠름)
+    if (video.readyState < 2) {
+      await new Promise((res) => {
+        let done = false;
+        const fin = () => { if (!done) { done = true; res(); } };
+        video.addEventListener('loadeddata', fin, { once: true });
+        setTimeout(fin, 1200);
+      });
+    }
+    const first = video.readyState >= 2 ? drawVideoFrame(video, w, h) : null;
     if (first && first.dataUrl && !first.black) return first.dataUrl;
-    if (duration > 1.0) {
-      const retryTarget = Math.min(1.2, Math.max(0.4, duration * 0.15));
-      const clamped2 = Math.min(retryTarget, Math.max(0, duration - 0.05));
-      if (Math.abs(clamped2 - clamped1) > 0.2) {
-        const second = await seekAndDraw(video, clamped2, w, h);
-        if (second && second.dataUrl && !second.black) return second.dataUrl;
-        if (second && second.dataUrl) return second.dataUrl;
-      }
+
+    // 2) 첫 프레임이 검정(페이드 인 등)이거나 준비되지 않았을 때만 0.5초 지점으로 1회 시크
+    if (duration > 0.6) {
+      const retryTarget = Math.min(0.5, Math.max(0.1, duration * 0.1));
+      const second = await seekAndDraw(video, retryTarget, w, h);
+      if (second && second.dataUrl && !second.black) return second.dataUrl;
+      if (second && second.dataUrl) return second.dataUrl;
     }
     return first ? first.dataUrl : null;
   }
@@ -753,8 +754,8 @@
     const hdrJobs = [];
     for (let i = 0; i < Math.min(6, targets.length); i++) hdrJobs.push(hdrWorker());
 
-    // 2단계: 썸네일 추출은 헤더 파싱 완료를 기다리지 않고 즉시 동시 시작 (병렬 2개)
-    const CONCURRENCY = 2;
+    // 2단계: 썸네일 추출은 iPadOS Safari 하드웨어 디코더 경합 방지를 위해 1개씩 순차 처리
+    const CONCURRENCY = 1;
     let cursor = 0;
     const worker = async () => {
       while (cursor < targets.length) {
