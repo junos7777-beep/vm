@@ -507,7 +507,14 @@
       const url = URL.createObjectURL(file);
       const video = document.createElement('video');
       let done = false;
-      const timer = setTimeout(() => fail(new Error('영상 정보를 읽는 시간이 초과되었습니다.')), 25000);
+      // 큰 파일·iCloud 파일·다중 선택 시에도 시간 초과로 파일을 버리지 않는다.
+      // 15초 내 메타데이터가 안 오면 일단 목록에 추가해 두고(병합 가능), 실제 오류가 날 때만 실패 처리.
+      const softTimer = setTimeout(() => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve({ duration: 0, width: 0, height: 0, thumbnail: null, pendingMeta: true });
+      }, 15000);
 
       const cleanup = () => {
         try {
@@ -519,12 +526,12 @@
       const fail = (err) => {
         if (done) return;
         done = true;
-        clearTimeout(timer);
+        clearTimeout(softTimer);
         cleanup();
         reject(err);
       };
 
-      video.preload = 'auto';
+      video.preload = 'metadata';
       video.muted = true;
       video.playsInline = true;
       video.setAttribute('playsinline', '');
@@ -533,7 +540,7 @@
       const finish = async () => {
         if (done) return;
         done = true;
-        clearTimeout(timer);
+        clearTimeout(softTimer);
         try {
           let duration = video.duration;
           if (!isFinite(duration) || duration <= 0) {
@@ -590,9 +597,12 @@
     }
 
     let offset = 0;
+    const failed = [];
+    let pendingCount = 0;
     for (const file of videos) {
       try {
         const meta = await analyzeVideo(file);
+        if (meta.pendingMeta) pendingCount += 1;
         const item = {
           id: uuid(),
           file,
@@ -615,11 +625,17 @@
         }
         renderAll();
       } catch (err) {
-        await showAlert('오류', `${file.name} 분석 실패: ${(err && err.message) || '동영상을 읽을 수 없습니다.'}`);
+        failed.push(`${file.name}: ${(err && err.message) || '동영상을 읽을 수 없습니다.'}`);
       }
     }
     renderAll();
+    if (pendingCount) {
+      toast(`${pendingCount}개는 정보 읽기가 늦어져 목록에 먼저 추가했어요.`);
+    }
     if (skipped.length) toast(`동영상이 아닌 파일 ${skipped.length}개는 건너뛰었습니다.`);
+    if (failed.length) {
+      await showAlert('일부 파일 실패', failed.join('\n'));
+    }
   }
 
   function moveItem(from, to) {
