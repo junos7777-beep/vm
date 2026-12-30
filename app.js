@@ -488,6 +488,8 @@
     });
   }
 
+  const THUMB_SEC = 0.5; // 미리보기로 보여줄 장면(초)
+
   async function captureThumb(video, w, h) {
     const hasFrame = () => video.readyState >= 2 && !video.seeking;
 
@@ -500,7 +502,7 @@
     try { video.pause(); } catch (_) {}
 
     // 2) 맨 처음으로 되돌려 첫 장면을 캡처
-    try { video.currentTime = isFinite(video.duration) && video.duration > 0 ? video.duration * 0.1 : 0.001; } catch (_) {}
+    try { video.currentTime = isFinite(video.duration) && video.duration > 0 ? Math.min(THUMB_SEC, video.duration * 0.9) : THUMB_SEC; } catch (_) {}
     await waitFor(hasFrame, 2000);
     await new Promise((res) => setTimeout(res, 50));
     const shot = hasFrame() ? drawVideoFrame(video, w, h) : null;
@@ -557,9 +559,9 @@
         }
       };
       collect(trak);
-      const { stsd, stsz, stsc, stss, tkhd } = boxes;
+      const { stsd, stsz, stsc, stts, ctts, mdhd, tkhd } = boxes;
       const chunkBox = boxes.stco || boxes.co64;
-      if (!stsd || !stsz || !stsc || !chunkBox) continue;
+      if (!stsd || !stsz || !stsc || !stts || !mdhd || !chunkBox) continue;
 
       const entry = childBoxes(dv, stsd.start + 8, stsd.end)[0];
       if (!entry) continue;
@@ -595,20 +597,35 @@
         return null;
       };
 
-      // 영상의 10% 지점. 그 앞의 가장 가까운 키프레임부터 디코딩해야 화면이 만들어진다
-      let target = Math.floor(count * 0.1);
-      let key = target;
-      if (stss) {
-        key = 0;
-        for (let i = 0; i < u32(stss.start + 4); i++) {
-          const k = u32(stss.start + 8 + i * 4) - 1;
-          if (k > target) break;
-          key = k;
+      const timescale = u32(mdhd.start + (dv.getUint8(mdhd.start) === 1 ? 20 : 12));
+      if (!timescale) continue;
+      // (개수, 값) 표를 샘플별 값으로 펼친다
+      const expand = (box, limit) => {
+        const out = [];
+        if (!box) return out;
+        for (let i = 0; i < u32(box.start + 4) && out.length < limit; i++) {
+          const n = u32(box.start + 8 + i * 8);
+          const value = dv.getInt32(box.start + 12 + i * 8, false);
+          for (let j = 0; j < n && out.length < limit; j++) out.push(value);
         }
-      }
-      target = Math.min(target, key + 300);
+        return out;
+      };
+      // 첫 키프레임부터 0.5초 지점 조금 뒤까지(B프레임 순서 보정 여유)
+      const limit = Math.min(count, 300);
+      const deltas = expand(stts, limit);
+      const offsets = expand(ctts, limit);
       const samples = [];
-      for (let i = key; i <= target && i < count; i++) samples.push(locate(i));
+      let dts = 0;
+      let startPts = null;
+      for (let i = 0; i < limit; i++) {
+        const pts = dts + (offsets[i] || 0);
+        if (startPts === null) startPts = pts;
+        const at = locate(i);
+        if (!at) break;
+        samples.push({ ...at, time: Math.round((pts - startPts) / timescale * 1e6) });
+        dts += deltas[i] || 0;
+        if (dts / timescale > THUMB_SEC + 0.5) break;
+      }
       let rotation = 0;
       if (tkhd) {
         const m = tkhd.start + (dv.getUint8(tkhd.start) === 1 ? 52 : 40);
@@ -620,7 +637,7 @@
       }
       return {
         config: { codec: codecString(conf.type, description), description, optimizeForLatency: true },
-        samples: samples.every(Boolean) ? samples : [],
+        samples,
         rotation,
       };
     }
@@ -641,28 +658,17 @@
     ctx.translate(canvas.width / 2, canvas.height / 2);
     ctx.rotate(rotation * Math.PI / 180);
     ctx.drawImage(frame, -sw / 2, -sh / 2, sw, sh);
-    return canvas.toDataURL('image/jpeg', 0.65);
+    const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < px.length; i += 64) {
+      sum += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+      n += 1;
+    }
+    return { url: canvas.toDataURL('image/jpeg', 0.65), light: sum / n };
   }
 
-  /* 파일에 내장된 표지(artwork) 이미지 */
-  async function coverThumb(moov) {
-    let box = { start: 0, end: moov.byteLength };
-    for (const type of ['udta', 'meta', 'ilst', 'covr', 'data']) {
-      box = childBoxes(moov, box.start, box.end).find((b) => b.type === type);
-      if (!box) return null;
-      if (type === 'meta') box = { start: box.start + 4, end: box.end };
-    }
-    try {
-      const image = await createImageBitmap(new Blob([moov.buffer.slice(box.start + 8, box.end)]));
-      const url = drawFrame(image, 0);
-      image.close();
-      return url;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function decodeLastFrame(config, chunks, rotation) {
+  function decodeFrameAt(config, chunks, times, rotation) {
     return new Promise((resolve) => {
       let decoder = null;
       let result = null;
@@ -672,19 +678,20 @@
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        try { decoder.close(); } catch (_) {}
         if (last) {
           try { result = drawFrame(last, rotation); } catch (_) {}
           last.close();
           last = null;
         }
+        try { decoder.close(); } catch (_) {}
         resolve(result);
       };
       const timer = setTimeout(finish, 6000);
       try {
         decoder = new VideoDecoder({
           output: (frame) => {
-            if (settled) return frame.close();
+            // 0.5초 이하에서 가장 늦은 화면을 남긴다
+            if (settled || (last && frame.timestamp > THUMB_SEC * 1e6 + 1000)) return frame.close();
             if (last) last.close();
             last = frame;
           },
@@ -692,7 +699,7 @@
         });
         decoder.configure(config);
         chunks.forEach((data, i) => {
-          decoder.decode(new EncodedVideoChunk({ type: i ? 'delta' : 'key', timestamp: i * 33333, data }));
+          decoder.decode(new EncodedVideoChunk({ type: i ? 'delta' : 'key', timestamp: times[i], data }));
         });
         decoder.flush().then(finish, finish);
       } catch (_) {
@@ -702,16 +709,13 @@
   }
 
   async function directThumb(file) {
+    if (typeof window.VideoDecoder !== 'function') return null;
     try {
       const moov = await readMoov(file);
-      if (!moov) return null;
-      const cover = await coverThumb(moov);
-      if (cover) return cover;
-      if (typeof window.VideoDecoder !== 'function') return null;
-      const info = findKeyframes(moov);
+      const info = moov && findKeyframes(moov);
       if (!info || !info.samples.length) return null;
       const chunks = await Promise.all(info.samples.map((p) => file.slice(p.offset, p.offset + p.size).arrayBuffer()));
-      return await decodeLastFrame(info.config, chunks, info.rotation);
+      return await decodeFrameAt(info.config, chunks, info.samples.map((p) => p.time), info.rotation);
     } catch (_) {
       return null;
     }
@@ -919,11 +923,13 @@
         const entry = targets[next++];
         const sameFile = () => state.items.filter((it) => it.file === entry.file);
         if (!entry.file || !sameFile().length) continue;
-        const thumbnail = await directThumb(entry.file);
-        if (thumbnail) {
-          sameFile().forEach((it) => { it.thumbnail = thumbnail; it.thumbPending = false; });
+        const shot = await directThumb(entry.file);
+        if (shot) {
+          sameFile().forEach((it) => { it.thumbnail = shot.url; it.thumbPending = false; });
           scheduleRender();
-        } else {
+        }
+        // 실패했거나 완전히 검게 나오면 <video> 방식으로도 확인
+        if (!shot || shot.light <= 3) {
           thumbQueue = thumbQueue.then(() => loadThumb(entry)).catch(() => {});
         }
       }
@@ -996,7 +1002,7 @@
       added.push(item);
     }
     renderAll();
-    toast(`[v7] ${added.length}개 추가 완료! 썸네일·길이는 뒤에서 채우는 중...`);
+    toast(`[v9] ${added.length}개 추가 완료! 썸네일·길이는 뒤에서 채우는 중...`);
     if (skipped.length) toast(`동영상이 아닌 파일 ${skipped.length}개는 건너뛰었습니다.`);
 
     // 2) 썸네일·길이·해상도는 병렬(3개씩)로 백그라운드에서 채우기
