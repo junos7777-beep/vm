@@ -454,22 +454,6 @@
     return !!(m && VIDEO_EXTS.indexOf(m[1].toLowerCase()) >= 0);
   }
 
-  function isMostlyBlack(ctx, w, h) {
-    try {
-      const data = ctx.getImageData(0, 0, w, h).data;
-      let sum = 0;
-      let count = 0;
-      const step = Math.max(4, Math.floor((data.length / 4) / 120) * 4);
-      for (let i = 0; i < data.length; i += step) {
-        sum += (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
-        count += 1;
-      }
-      return count > 0 && (sum / count) < 10;
-    } catch (_) {
-      return false;
-    }
-  }
-
   function drawVideoFrame(video, w, h) {
     try {
       const maxSide = 260;
@@ -486,7 +470,7 @@
       const dw = w * s;
       const dh = h * s;
       ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
-      return { dataUrl: canvas.toDataURL('image/jpeg', 0.65), black: isMostlyBlack(ctx, cw, ch) };
+      return { dataUrl: canvas.toDataURL('image/jpeg', 0.65) };
     } catch (_) {
       return null;
     }
@@ -504,7 +488,7 @@
     });
   }
 
-  async function captureThumb(video, duration, w, h) {
+  async function captureThumb(video, w, h) {
     const hasFrame = () => video.readyState >= 2 && !video.seeking;
 
     // 1) iOS Safari는 재생을 시작해야 영상 데이터를 읽는 경우가 많으므로 무음 재생으로 디코딩을 깨운다
@@ -515,21 +499,12 @@
     await waitFor(() => hasFrame() && video.currentTime > 0, 1200);
     try { video.pause(); } catch (_) {}
 
-    let best = hasFrame() ? drawVideoFrame(video, w, h) : null;
-    if (best && !best.black) return best.dataUrl;
-
-    // 2) 프레임이 없거나 검정이면 조금 뒤 장면으로 이동해 다시 캡처
-    const targets = duration > 0 ? [Math.min(0.5, duration * 0.1), Math.min(3, duration * 0.4)] : [0.1];
-    for (const t of targets) {
-      try { video.currentTime = t; } catch (_) { continue; }
-      if (!(await waitFor(hasFrame, 2000))) continue;
-      await new Promise((res) => setTimeout(res, 50));
-      const shot = drawVideoFrame(video, w, h);
-      if (!shot) continue;
-      best = shot;
-      if (!shot.black) break;
-    }
-    return best ? best.dataUrl : null;
+    // 2) 맨 처음으로 되돌려 첫 장면을 캡처
+    try { video.currentTime = 0.001; } catch (_) {}
+    await waitFor(hasFrame, 2000);
+    await new Promise((res) => setTimeout(res, 50));
+    const shot = hasFrame() ? drawVideoFrame(video, w, h) : null;
+    return shot ? shot.dataUrl : null;
   }
 
   /* ---- MP4/MOV에서 키프레임을 직접 꺼내 WebCodecs로 디코딩 (<video> 재생 불필요) ---- */
@@ -571,7 +546,7 @@
       ((c[1] & 32) ? 'H' : 'L') + c[12], ...limits.map((v) => v.toString(16))].join('.');
   }
 
-  /* 영상 트랙의 디코더 설정과 키프레임 위치(앞에서 두 곳)를 구한다 */
+  /* 영상 트랙의 디코더 설정과 첫 키프레임 위치를 구한다 */
   function findKeyframes(dv) {
     for (const trak of childBoxes(dv, 0, dv.byteLength).filter((b) => b.type === 'trak')) {
       const boxes = {};
@@ -582,7 +557,7 @@
         }
       };
       collect(trak);
-      const { stsd, stsz, stsc, stss, tkhd } = boxes;
+      const { stsd, stsz, stsc, tkhd } = boxes;
       const chunkBox = boxes.stco || boxes.co64;
       if (!stsd || !stsz || !stsc || !chunkBox) continue;
 
@@ -620,11 +595,6 @@
         return null;
       };
 
-      const keys = [0];
-      if (stss) {
-        const n = u32(stss.start + 4);
-        if (n > 1) keys.push(u32(stss.start + 8 + Math.min(n - 1, 2) * 4) - 1);
-      }
       let rotation = 0;
       if (tkhd) {
         const m = tkhd.start + (dv.getUint8(tkhd.start) === 1 ? 52 : 40);
@@ -636,7 +606,7 @@
       }
       return {
         config: { codec: codecString(conf.type, description), description, optimizeForLatency: true },
-        samples: keys.filter((k) => k >= 0 && k < count).map(locate).filter(Boolean),
+        sample: count > 0 ? locate(0) : null,
         rotation,
       };
     }
@@ -673,7 +643,7 @@
               ctx.translate(canvas.width / 2, canvas.height / 2);
               ctx.rotate(rotation * Math.PI / 180);
               ctx.drawImage(frame, -sw / 2, -sh / 2, sw, sh);
-              result = { dataUrl: canvas.toDataURL('image/jpeg', 0.65), black: isMostlyBlack(ctx, canvas.width, canvas.height) };
+              result = { dataUrl: canvas.toDataURL('image/jpeg', 0.65) };
             } catch (_) {
             } finally {
               frame.close();
@@ -697,14 +667,11 @@
       const moov = await readMoov(file);
       const info = moov && findKeyframes(moov);
       if (!info) return null;
-      let best = null;
-      for (const s of info.samples) {
-        const data = await file.slice(s.offset, s.offset + s.size).arrayBuffer();
-        const shot = await decodeKeyframe(info.config, data, info.rotation);
-        if (shot) best = shot;
-        if (shot && !shot.black) break;
-      }
-      return best ? best.dataUrl : null;
+      const first = info.sample;
+      if (!first) return null;
+      const data = await file.slice(first.offset, first.offset + first.size).arrayBuffer();
+      const shot = await decodeKeyframe(info.config, data, info.rotation);
+      return shot ? shot.dataUrl : null;
     } catch (_) {
       return null;
     }
@@ -757,7 +724,7 @@
         const height = video.videoHeight || 0;
         let thumbnail = null;
         if (width && height && !closed) {
-          try { thumbnail = await captureThumb(video, duration, width, height); } catch (_) {}
+          try { thumbnail = await captureThumb(video, width, height); } catch (_) {}
         }
         done({ duration, width, height, thumbnail });
       };
