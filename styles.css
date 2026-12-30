@@ -113,25 +113,26 @@ button {
 
 .app {
   height: 100dvh;
-  max-width: 1440px;
-  margin: 0 auto;
+  width: 100%;
+  max-width: none;
+  margin: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-/* 상단: iPhone 노치/상태표시줄 env(safe-area-inset-top) + iPad 창 버튼(●●●) 겹침 방지 여유 패딩 */
+/* 상단: 여백을 최소화해 화면을 꽉 채우고, 단독 iPad PWA일 때만 창 버튼(●●●) 회피 여백 확보 */
 .app-header {
   flex: 0 0 auto;
-  padding: calc(env(safe-area-inset-top, 0px) + 14px) 14px 10px;
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) 6px 6px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
-@media (min-width: 700px) {
+@media (min-width: 700px) and (display-mode: standalone) {
   .app-header {
-    padding: calc(env(safe-area-inset-top, 0px) + 46px) 18px 10px;
+    padding: calc(env(safe-area-inset-top, 0px) + 32px) 6px 6px;
   }
 }
 
@@ -274,32 +275,26 @@ button {
   min-height: 0;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  padding: 2px 12px 14px;
+  padding: 0 6px 6px;
   position: relative;
-}
-
-@media (min-width: 700px) {
-  .list-wrap {
-    padding-left: 18px;
-    padding-right: 18px;
-  }
 }
 
 .grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
+  gap: 6px;
   align-content: start;
 }
 @media (min-width: 760px) {
   .grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 6px;
   }
 }
 @media (min-width: 1200px) {
   .grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
   }
 }
 
@@ -343,10 +338,10 @@ button {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 7px 8px;
+  gap: 6px;
+  padding: 5px 6px;
   background: var(--surface);
-  border-radius: 12px;
+  border-radius: 10px;
   position: relative;
   transition: background 0.15s ease, opacity 0.15s ease;
 }
@@ -393,9 +388,11 @@ button {
 }
 
 .clip-thumb {
-  width: 132px;
-  height: 76px;
-  flex: 0 0 auto;
+  flex: 0 0 46%;
+  max-width: 240px;
+  min-width: 132px;
+  aspect-ratio: 16 / 9;
+  height: auto;
   border-radius: 8px;
   border: 1px solid var(--sep);
   background: #000;
@@ -598,10 +595,10 @@ button {
 
 .bottom-bar {
   flex: 0 0 auto;
-  padding: 8px 12px calc(env(safe-area-inset-bottom, 0px) + 10px);
+  padding: 6px 6px calc(env(safe-area-inset-bottom, 0px) + 6px);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   background: var(--bg);
   border-top: 1px solid var(--sep);
 }
@@ -1067,11 +1064,13 @@ button {
   z-index: 70;
 }
 .preview-box {
-  width: min(960px, 100%);
+  width: 100%;
+  height: 100%;
   max-height: 100%;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   color: #fff;
 }
 .preview-head {
@@ -1094,9 +1093,11 @@ button {
 }
 #previewVideo {
   width: 100%;
-  max-height: 72dvh;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
   background: #000;
-  border-radius: 12px;
+  border-radius: 10px;
   outline: none;
 }
 .preview-meta {
