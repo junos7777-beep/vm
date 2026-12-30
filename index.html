@@ -217,7 +217,10 @@
   <div class="preview-box" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
     <div class="preview-head">
       <div class="preview-title" id="previewTitle"></div>
-      <button class="tool-btn" id="btnPreviewClose" type="button">닫기</button>
+      <div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+        <button class="tool-btn" id="btnPreviewShare" type="button">외부 앱 열기</button>
+        <button class="tool-btn" id="btnPreviewClose" type="button">닫기</button>
+      </div>
     </div>
     <video id="previewVideo" controls playsinline preload="metadata"></video>
     <div class="preview-meta" id="previewMeta"></div>

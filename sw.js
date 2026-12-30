@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const SHELL_CACHE = 'videomerger-shell-v2';
+const SHELL_CACHE = 'videomerger-shell-v3';
 const CDN_CACHE = 'videomerger-cdn-v1';
 
 const SHELL_ASSETS = [

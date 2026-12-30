@@ -739,12 +739,17 @@
   const previewModal = $('previewModal');
   const previewVideo = $('previewVideo');
 
-  function openPreview(src, title, meta, objectUrlToRevoke) {
+  let previewShareFile = null;
+
+  function openPreview(src, title, meta, objectUrlToRevoke, fileForShare) {
     if (state.previewUrl) {
       try { URL.revokeObjectURL(state.previewUrl); } catch (_) {}
       state.previewUrl = null;
     }
     state.previewUrl = objectUrlToRevoke || null;
+    previewShareFile = fileForShare || null;
+    const shareBtn = $('btnPreviewShare');
+    if (shareBtn) shareBtn.hidden = !previewShareFile;
     $('previewTitle').textContent = title || '';
     $('previewMeta').textContent = meta || '';
     previewVideo.src = src;
@@ -758,15 +763,36 @@
     try { previewVideo.pause(); } catch (_) {}
     try { previewVideo.removeAttribute('src'); previewVideo.load(); } catch (_) {}
     previewModal.hidden = true;
+    previewShareFile = null;
     if (state.previewUrl) {
       try { URL.revokeObjectURL(state.previewUrl); } catch (_) {}
       state.previewUrl = null;
     }
   }
 
+  async function sharePreviewToExternalApp() {
+    if (!previewShareFile) {
+      toast('외부 앱으로 보낼 원본 파일이 없습니다.');
+      return;
+    }
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [previewShareFile] })) {
+        await navigator.share({ files: [previewShareFile], title: previewShareFile.name });
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ files: [previewShareFile], title: previewShareFile.name });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+    toast('이 환경에서는 외부 앱 공유 시트를 열 수 없습니다.');
+  }
+
   previewVideo.addEventListener('error', () => {
     if (!previewModal.hidden) {
-      $('previewMeta').textContent = '이 브라우저에서는 이 영상을 미리 재생할 수 없습니다. (형식/코덱 제한)';
+      $('previewMeta').textContent = '이 브라우저에서 미리 재생할 수 없는 형식입니다. 위 [외부 앱 열기]를 눌러 OPlayer HD Lite 등에서 열어 보세요.';
     }
   });
 
@@ -777,14 +803,16 @@
     }
     const url = URL.createObjectURL(item.file);
     const meta = `${clockText(item.duration)} · ${Math.round(item.width)}×${Math.round(item.height)} · ${Number(item.fileSizeMB).toFixed(2)} MB`;
-    openPreview(url, item.title, meta, url);
+    openPreview(url, item.title, meta, url, item.file);
   }
 
   function previewOutput() {
     if (!state.output) return;
     const out = state.output;
-    const meta = `${out.baseName}.${out.ext} · ${formatBytesMB(out.blob.size).toFixed(2)} MB`;
-    openPreview(out.url, `${out.baseName}.${out.ext}`, meta, null);
+    const name = `${out.baseName}.${out.ext}`;
+    const meta = `${name} · ${formatBytesMB(out.blob.size).toFixed(2)} MB`;
+    const file = new File([out.blob], name, { type: out.blob.type || 'video/mp4' });
+    openPreview(out.url, name, meta, null, file);
   }
 
   /* ----------------------------- 결과 파일명 / 저장 / 공유 ----------------------------- */
@@ -1379,6 +1407,7 @@
     $('btnShare').addEventListener('click', shareOutput);
 
     // 미리보기 모달
+    $('btnPreviewShare').addEventListener('click', sharePreviewToExternalApp);
     $('btnPreviewClose').addEventListener('click', closePreview);
     previewModal.addEventListener('click', (e) => {
       if (e.target === previewModal) closePreview();
