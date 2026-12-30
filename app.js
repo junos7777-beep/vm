@@ -532,6 +532,184 @@
     return best ? best.dataUrl : null;
   }
 
+  /* ---- MP4/MOV에서 키프레임을 직접 꺼내 WebCodecs로 디코딩 (<video> 재생 불필요) ---- */
+  async function readMoov(file) {
+    let offset = 0;
+    for (let hop = 0; hop < 64 && offset + 8 <= file.size; hop++) {
+      const dv = new DataView(await file.slice(offset, offset + 16).arrayBuffer());
+      const box = readBoxHeader(dv, 0, file.size - offset);
+      if (!box) return null;
+      if (box.type === 'moov') {
+        if (box.size > 32 * 1024 * 1024) return null;
+        return new DataView(await file.slice(offset + box.headerSize, offset + box.size).arrayBuffer());
+      }
+      offset += box.size;
+    }
+    return null;
+  }
+
+  function childBoxes(dv, start, end) {
+    const out = [];
+    for (let pos = start; pos + 8 <= end;) {
+      const box = readBoxHeader(dv, pos, end);
+      if (!box) break;
+      out.push({ type: box.type, start: pos + box.headerSize, end: pos + box.size });
+      pos += box.size;
+    }
+    return out;
+  }
+
+  function codecString(type, c) {
+    const hex = (n) => n.toString(16).padStart(2, '0');
+    if (type === 'avcC') return `avc1.${hex(c[1])}${hex(c[2])}${hex(c[3])}`;
+    let compat = ((c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5]) >>> 0;
+    let reversed = 0;
+    for (let i = 0; i < 32; i++) { reversed = ((reversed << 1) | (compat & 1)) >>> 0; compat >>>= 1; }
+    const limits = Array.from(c.slice(6, 12));
+    while (limits.length && !limits[limits.length - 1]) limits.pop();
+    return ['hvc1', ['', 'A', 'B', 'C'][c[1] >> 6] + (c[1] & 31), reversed.toString(16),
+      ((c[1] & 32) ? 'H' : 'L') + c[12], ...limits.map((v) => v.toString(16))].join('.');
+  }
+
+  /* 영상 트랙의 디코더 설정과 키프레임 위치(앞에서 두 곳)를 구한다 */
+  function findKeyframes(dv) {
+    for (const trak of childBoxes(dv, 0, dv.byteLength).filter((b) => b.type === 'trak')) {
+      const boxes = {};
+      const collect = (b) => {
+        for (const c of childBoxes(dv, b.start, b.end)) {
+          boxes[c.type] = c;
+          if (c.type === 'mdia' || c.type === 'minf' || c.type === 'stbl') collect(c);
+        }
+      };
+      collect(trak);
+      const { stsd, stsz, stsc, stss, tkhd } = boxes;
+      const chunkBox = boxes.stco || boxes.co64;
+      if (!stsd || !stsz || !stsc || !chunkBox) continue;
+
+      const entry = childBoxes(dv, stsd.start + 8, stsd.end)[0];
+      if (!entry) continue;
+      const conf = childBoxes(dv, entry.start + 78, entry.end).find((b) => b.type === 'avcC' || b.type === 'hvcC');
+      if (!conf) continue;
+      const description = new Uint8Array(dv.buffer.slice(conf.start, conf.end));
+
+      const u32 = (p) => dv.getUint32(p, false);
+      const fixedSize = u32(stsz.start + 4);
+      const count = u32(stsz.start + 8);
+      const sizeOf = (i) => fixedSize || u32(stsz.start + 12 + i * 4);
+      const chunkOffset = (i) => boxes.stco
+        ? u32(chunkBox.start + 8 + i * 4)
+        : u32(chunkBox.start + 8 + i * 8) * 4294967296 + u32(chunkBox.start + 12 + i * 8);
+      const chunkCount = u32(chunkBox.start + 4);
+      const runs = u32(stsc.start + 4);
+
+      const locate = (sample) => {
+        let first = 0;
+        for (let r = 0; r < runs; r++) {
+          const p = stsc.start + 8 + r * 12;
+          const from = u32(p) - 1;
+          const per = u32(p + 4);
+          const to = r + 1 < runs ? u32(p + 12) - 1 : chunkCount;
+          if (per && sample < first + (to - from) * per) {
+            const chunk = from + Math.floor((sample - first) / per);
+            let offset = chunkOffset(chunk);
+            for (let i = sample - ((sample - first) % per); i < sample; i++) offset += sizeOf(i);
+            return { offset, size: sizeOf(sample) };
+          }
+          first += (to - from) * per;
+        }
+        return null;
+      };
+
+      const keys = [0];
+      if (stss) {
+        const n = u32(stss.start + 4);
+        if (n > 1) keys.push(u32(stss.start + 8 + Math.min(n - 1, 2) * 4) - 1);
+      }
+      let rotation = 0;
+      if (tkhd) {
+        const m = tkhd.start + (dv.getUint8(tkhd.start) === 1 ? 52 : 40);
+        const a = dv.getInt32(m, false);
+        const b = dv.getInt32(m + 4, false);
+        if (a === 0 && b > 0) rotation = 90;
+        else if (a === 0 && b < 0) rotation = 270;
+        else if (a < 0) rotation = 180;
+      }
+      return {
+        config: { codec: codecString(conf.type, description), description, optimizeForLatency: true },
+        samples: keys.filter((k) => k >= 0 && k < count).map(locate).filter(Boolean),
+        rotation,
+      };
+    }
+    return null;
+  }
+
+  function decodeKeyframe(config, data, rotation) {
+    return new Promise((resolve) => {
+      let decoder = null;
+      let result = null;
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { decoder.close(); } catch (_) {}
+        resolve(result);
+      };
+      const timer = setTimeout(finish, 3000);
+      try {
+        decoder = new VideoDecoder({
+          output: (frame) => {
+            try {
+              const w = frame.displayWidth;
+              const h = frame.displayHeight;
+              const scale = Math.min(1, 260 / Math.max(w, h));
+              const sw = Math.max(1, Math.round(w * scale));
+              const sh = Math.max(1, Math.round(h * scale));
+              const canvas = document.createElement('canvas');
+              const side = rotation === 90 || rotation === 270;
+              canvas.width = side ? sh : sw;
+              canvas.height = side ? sw : sh;
+              const ctx = canvas.getContext('2d', { willReadFrequently: true });
+              ctx.translate(canvas.width / 2, canvas.height / 2);
+              ctx.rotate(rotation * Math.PI / 180);
+              ctx.drawImage(frame, -sw / 2, -sh / 2, sw, sh);
+              result = { dataUrl: canvas.toDataURL('image/jpeg', 0.65), black: isMostlyBlack(ctx, canvas.width, canvas.height) };
+            } catch (_) {
+            } finally {
+              frame.close();
+              finish();
+            }
+          },
+          error: finish,
+        });
+        decoder.configure(config);
+        decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: 0, data }));
+        decoder.flush().then(finish, finish);
+      } catch (_) {
+        finish();
+      }
+    });
+  }
+
+  async function directThumb(file) {
+    if (typeof window.VideoDecoder !== 'function') return null;
+    try {
+      const moov = await readMoov(file);
+      const info = moov && findKeyframes(moov);
+      if (!info) return null;
+      let best = null;
+      for (const s of info.samples) {
+        const data = await file.slice(s.offset, s.offset + s.size).arrayBuffer();
+        const shot = await decodeKeyframe(info.config, data, info.rotation);
+        if (shot) best = shot;
+        if (shot && !shot.black) break;
+      }
+      return best ? best.dataUrl : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function analyzeVideo(file) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
@@ -563,7 +741,7 @@
       };
       const done = (meta) => { if (close()) resolve(meta); };
       const fail = () => { if (close()) reject(new Error('브라우저에서 읽을 수 없는 동영상 형식입니다.')); };
-      const timer = setTimeout(() => done({ duration: 0, width: 0, height: 0, thumbnail: null }), 12000);
+      const timer = setTimeout(() => done({ duration: 0, width: 0, height: 0, thumbnail: null }), 5000);
 
       const onMeta = async () => {
         if (started || closed) return;
@@ -724,12 +902,26 @@
     const hdrJobs = [];
     for (let i = 0; i < Math.min(6, targets.length); i++) hdrJobs.push(hdrWorker());
 
-    // 2단계: 썸네일 추출은 iPadOS Safari 하드웨어 디코더 경합 방지를 위해 1개씩 순차 처리
-    // 헤더 읽기와 동시에 시작하며, 여러 번 파일을 추가해도 하나의 대기열을 쓴다
-    targets.forEach((entry) => {
-      thumbQueue = thumbQueue.then(() => loadThumb(entry)).catch(() => {});
-    });
+    // 2단계: 썸네일
     await Promise.all(hdrJobs);
+
+    // 먼저 키프레임 직접 디코딩(3개씩), 안 되는 파일만 <video> 방식으로 1개씩
+    let next = 0;
+    const directWorker = async () => {
+      while (next < targets.length) {
+        const entry = targets[next++];
+        const sameFile = () => state.items.filter((it) => it.file === entry.file);
+        if (!entry.file || !sameFile().length) continue;
+        const thumbnail = await directThumb(entry.file);
+        if (thumbnail) {
+          sameFile().forEach((it) => { it.thumbnail = thumbnail; it.thumbPending = false; });
+          scheduleRender();
+        } else {
+          thumbQueue = thumbQueue.then(() => loadThumb(entry)).catch(() => {});
+        }
+      }
+    };
+    await Promise.all([directWorker(), directWorker(), directWorker()]);
   }
 
   let thumbQueue = Promise.resolve();
@@ -741,8 +933,6 @@
     let meta = null;
     try {
       meta = await analyzeVideo(entry.file);
-      // 일시적인 디코더 지연에 대비해 한 번 더 시도
-      if (!meta.thumbnail) meta = await analyzeVideo(entry.file);
     } catch (_) {
       // Safari가 못 읽는 코덱이어도 목록에는 유지한다(병합·외부 앱 열기 가능)
     }
