@@ -488,7 +488,7 @@
     });
   }
 
-  const THUMB_SEC = 0.5; // 미리보기로 보여줄 장면(초)
+  const THUMB_SEC = 0.8; // 미리보기로 보여줄 장면(초)
 
   async function captureThumb(video, w, h) {
     const hasFrame = () => video.readyState >= 2 && !video.seeking;
@@ -610,7 +610,7 @@
         }
         return out;
       };
-      // 첫 키프레임부터 0.5초 지점 조금 뒤까지(B프레임 순서 보정 여유)
+      // 첫 키프레임부터 0.8초 지점 조금 뒤까지(B프레임 순서 보정 여유)
       const limit = Math.min(count, 300);
       const deltas = expand(stts, limit);
       const offsets = expand(ctts, limit);
@@ -690,7 +690,7 @@
       try {
         decoder = new VideoDecoder({
           output: (frame) => {
-            // 0.5초 이하에서 가장 늦은 화면을 남긴다
+            // 0.8초 이하에서 가장 늦은 화면을 남긴다
             if (settled || (last && frame.timestamp > THUMB_SEC * 1e6 + 1000)) return frame.close();
             if (last) last.close();
             last = frame;
@@ -1002,7 +1002,7 @@
       added.push(item);
     }
     renderAll();
-    toast(`[v9] ${added.length}개 추가 완료! 썸네일·길이는 뒤에서 채우는 중...`);
+    toast(`[v10] ${added.length}개 추가 완료! 썸네일·길이는 뒤에서 채우는 중...`);
     if (skipped.length) toast(`동영상이 아닌 파일 ${skipped.length}개는 건너뛰었습니다.`);
 
     // 2) 썸네일·길이·해상도는 병렬(3개씩)로 백그라운드에서 채우기
