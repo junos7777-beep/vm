@@ -454,52 +454,86 @@
     return !!(m && VIDEO_EXTS.indexOf(m[1].toLowerCase()) >= 0);
   }
 
-  function captureThumb(video, duration, w, h) {
+  function isMostlyBlack(ctx, w, h) {
+    try {
+      const data = ctx.getImageData(0, 0, w, h).data;
+      let sum = 0;
+      let count = 0;
+      const step = Math.max(4, Math.floor((data.length / 4) / 120) * 4);
+      for (let i = 0; i < data.length; i += step) {
+        sum += (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114);
+        count += 1;
+      }
+      return count > 0 && (sum / count) < 10;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function seekAndDraw(video, target, w, h) {
     return new Promise((resolve) => {
       let settled = false;
-      const done = (val) => {
+      const finish = (val) => {
         if (settled) return;
         settled = true;
         resolve(val);
       };
       const draw = () => {
-        try {
-          const maxSide = 432;
-          const scale = Math.min(1, maxSide / Math.max(w, h));
-          const cw = Math.max(1, Math.round(w * scale));
-          const ch = Math.max(1, Math.round(h * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = cw;
-          canvas.height = ch;
-          const ctx = canvas.getContext('2d');
-          ctx.fillStyle = '#000';
-          ctx.fillRect(0, 0, cw, ch);
-          const s = Math.min(cw / w, ch / h);
-          const dw = w * s;
-          const dh = h * s;
-          ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
-          done(canvas.toDataURL('image/jpeg', 0.78));
-        } catch (_) {
-          done(null);
-        }
+        requestAnimationFrame(() => {
+          try {
+            const maxSide = 480;
+            const scale = Math.min(1, maxSide / Math.max(w, h));
+            const cw = Math.max(1, Math.round(w * scale));
+            const ch = Math.max(1, Math.round(h * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = cw;
+            canvas.height = ch;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, cw, ch);
+            const s = Math.min(cw / w, ch / h);
+            const dw = w * s;
+            const dh = h * s;
+            ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+            finish({ dataUrl: canvas.toDataURL('image/jpeg', 0.8), black: isMostlyBlack(ctx, cw, ch) });
+          } catch (_) {
+            finish(null);
+          }
+        });
       };
-      const target = Math.min(Math.max(0, duration > 1.5 ? 0.5 : 0.05), Math.max(0, duration - 0.05));
       const onSeeked = () => {
         video.removeEventListener('seeked', onSeeked);
-        draw();
+        setTimeout(draw, 60);
       };
       video.addEventListener('seeked', onSeeked, { once: true });
       try {
         video.currentTime = target;
       } catch (_) {
-        draw();
+        setTimeout(draw, 60);
       }
       setTimeout(() => {
         video.removeEventListener('seeked', onSeeked);
         if (video.readyState >= 2) draw();
-        else done(null);
-      }, 4000);
+        else finish(null);
+      }, 4500);
     });
+  }
+
+  async function captureThumb(video, duration, w, h) {
+    const firstTarget = duration > 1.5 ? Math.min(1.0, Math.max(0.2, duration * 0.08)) : Math.max(0.05, duration * 0.25);
+    const clamped1 = Math.min(firstTarget, Math.max(0, duration - 0.05));
+    const first = await seekAndDraw(video, clamped1, w, h);
+    if (first && first.dataUrl && !first.black) return first.dataUrl;
+    if (duration > 1.5) {
+      const retryTarget = Math.min(3.5, Math.max(1.2, duration * 0.28));
+      const clamped2 = Math.min(retryTarget, Math.max(0, duration - 0.05));
+      if (Math.abs(clamped2 - clamped1) > 0.3) {
+        const second = await seekAndDraw(video, clamped2, w, h);
+        if (second && second.dataUrl && !second.black) return second.dataUrl;
+        if (second && second.dataUrl) return second.dataUrl;
+      }
+    }
+    return first ? first.dataUrl : null;
   }
 
   function analyzeVideo(file) {
@@ -507,18 +541,23 @@
       const url = URL.createObjectURL(file);
       const video = document.createElement('video');
       let done = false;
-      // 다중 선택 시에도 오래 기다리지 않도록 짧은 소프트 타임아웃(5초) 후 넘긴다.
+      // iPadOS Safari 하드웨어 디코더는 DOM에 붙지 않은 video에서 검정 프레임을 반환할 수 있으므로 숨겨서 DOM에 부착
+      video.style.cssText = 'position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
+      document.body.appendChild(video);
+
       const softTimer = setTimeout(() => {
         if (done) return;
         done = true;
         cleanup();
         resolve({ duration: 0, width: 0, height: 0, thumbnail: null, pendingMeta: true });
-      }, 5000);
+      }, 20000);
 
       const cleanup = () => {
         try {
+          video.pause();
           video.removeAttribute('src');
           video.load();
+          video.remove();
         } catch (_) {}
         try { URL.revokeObjectURL(url); } catch (_) {}
       };
@@ -533,6 +572,7 @@
       video.preload = 'metadata';
       video.muted = true;
       video.playsInline = true;
+      video.setAttribute('muted', '');
       video.setAttribute('playsinline', '');
       video.setAttribute('webkit-playsinline', '');
 
@@ -582,7 +622,8 @@
   /* ----------------------------- 항목 추가/편집 ----------------------------- */
 
   async function analyzeItemsInBackground(targets) {
-    const CONCURRENCY = 3;
+    // iPadOS Safari에서 여러 video 디코더를 동시에 열면 서로 굶거나 검정 프레임을 반환하므로 1개씩 안정적으로 처리
+    const CONCURRENCY = 1;
     let cursor = 0;
     const worker = async () => {
       while (cursor < targets.length) {
