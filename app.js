@@ -973,14 +973,34 @@
     }
   });
 
-  function playItem(item) {
+  async function shareItemDirectly(item) {
     if (!item || item.missing || !item.file) {
       showAlert('오류', '재생할 수 있는 원본 파일이 연결되어 있지 않습니다.');
       return;
     }
+    const rawName = item.file.name || item.title || 'video.mp4';
+    const mime = item.file.type && item.file.type.startsWith('video/') ? item.file.type : 'video/mp4';
+    const shareFile = item.file.type === mime ? item.file : new File([item.file], rawName, { type: mime });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [shareFile] })) {
+        await navigator.share({ files: [shareFile] });
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ files: [shareFile] });
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    }
+    // Web Share(files)를 지원하지 않는 데스크톱 등에서만 기본 미리보기 창으로 대체
     const url = URL.createObjectURL(item.file);
     const meta = `${clockText(item.duration)} · ${Math.round(item.width)}×${Math.round(item.height)} · ${Number(item.fileSizeMB).toFixed(2)} MB`;
-    openPreview(url, item.title, meta, url, item.file);
+    openPreview(url, item.title, meta, url, shareFile);
+  }
+
+  function playItem(item) {
+    shareItemDirectly(item);
   }
 
   function previewOutput() {
