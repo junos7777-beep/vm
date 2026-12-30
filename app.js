@@ -371,15 +371,14 @@
         <div class="clip-meta">${Number(item.fileSizeMB || 0).toFixed(2)} MB&nbsp;&nbsp;${Math.round(item.width || 0)}×${Math.round(item.height || 0)}</div>
       </div>
       <div class="clip-actions">
-        <button class="icon-btn" type="button" data-action="dup" aria-label="같은 영상 추가" title="같은 영상 추가"><svg class="ic"><use href="#i-dup"/></svg></button>
         <div class="move-group">
           <button class="move-btn" type="button" data-action="move" data-target="0" ${isFirst ? 'disabled' : ''} aria-label="맨 앞으로" title="맨 앞으로"><svg class="ic"><use href="#i-first"/></svg></button>
           <button class="move-btn" type="button" data-action="move" data-target="${index - 1}" ${isFirst ? 'disabled' : ''} aria-label="한 칸 앞으로" title="한 칸 앞으로"><svg class="ic"><use href="#i-prev"/></svg></button>
           <button class="move-btn" type="button" data-action="move" data-target="${index + 1}" ${isLast ? 'disabled' : ''} aria-label="한 칸 뒤로" title="한 칸 뒤로"><svg class="ic"><use href="#i-next"/></svg></button>
           <button class="move-btn" type="button" data-action="move" data-target="${count - 1}" ${isLast ? 'disabled' : ''} aria-label="맨 뒤로" title="맨 뒤로"><svg class="ic"><use href="#i-last"/></svg></button>
         </div>
-        <button class="icon-btn" type="button" data-action="insert" aria-label="이 영상 뒤에 추가" title="이 영상 뒤에 추가"><svg class="ic"><use href="#i-plus-square"/></svg></button>
-        <button class="icon-btn danger" type="button" data-action="remove" aria-label="제거" title="제거"><svg class="ic"><use href="#i-trash"/></svg></button>
+        <button class="icon-btn" type="button" data-action="dup" aria-label="이 영상 복제" title="이 영상 복제"><svg class="ic"><use href="#i-plus-square"/></svg></button>
+        <button class="icon-btn danger" type="button" data-action="remove" aria-label="이 영상 삭제" title="이 영상 삭제"><span style="font-size:20px;font-weight:700;line-height:1;">−</span></button>
       </div>
     </article>`;
   }
