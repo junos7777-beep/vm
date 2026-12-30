@@ -519,25 +519,26 @@
   }
 
   async function captureThumb(video, duration, w, h) {
-    // 1) 시크 없이 첫 프레임(readyState >= 2, loadeddata)을 즉시 캡처 (가장 빠름)
+    // 1) preload="auto" 상태에서 loadeddata(readyState >= 2) 대기 후 즉시 캡처
     if (video.readyState < 2) {
       await new Promise((res) => {
         let done = false;
         const fin = () => { if (!done) { done = true; res(); } };
         video.addEventListener('loadeddata', fin, { once: true });
-        setTimeout(fin, 1200);
+        video.addEventListener('canplay', fin, { once: true });
+        setTimeout(fin, 1500);
       });
     }
-    const first = video.readyState >= 2 ? drawVideoFrame(video, w, h) : null;
+    let first = video.readyState >= 2 ? drawVideoFrame(video, w, h) : null;
     if (first && first.dataUrl && !first.black) return first.dataUrl;
 
-    // 2) 첫 프레임이 검정(페이드 인 등)이거나 준비되지 않았을 때만 0.5초 지점으로 1회 시크
-    if (duration > 0.6) {
-      const retryTarget = Math.min(0.5, Math.max(0.1, duration * 0.1));
-      const second = await seekAndDraw(video, retryTarget, w, h);
-      if (second && second.dataUrl && !second.black) return second.dataUrl;
-      if (second && second.dataUrl) return second.dataUrl;
-    }
+    // 2) readyState < 2 이거나 첫 프레임이 검정이면 0.1초(또는 0.5초)로 시크해 프레임 강제 디코딩
+    const target = (first && first.black && duration > 0.6)
+      ? Math.min(0.5, Math.max(0.1, duration * 0.1))
+      : Math.min(0.1, Math.max(0.01, duration * 0.05));
+    const second = await seekAndDraw(video, target, w, h);
+    if (second && second.dataUrl && !second.black) return second.dataUrl;
+    if (second && second.dataUrl) return second.dataUrl;
     return first ? first.dataUrl : null;
   }
 
@@ -574,7 +575,7 @@
         reject(err);
       };
 
-      video.preload = 'metadata';
+      video.preload = 'auto';
       video.muted = true;
       video.playsInline = true;
       video.setAttribute('muted', '');
