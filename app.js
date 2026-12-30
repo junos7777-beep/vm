@@ -621,15 +621,133 @@
 
   /* ----------------------------- 항목 추가/편집 ----------------------------- */
 
+  /* 초고속 MP4/MOV 헤더(moov/mvhd/tkhd) 직접 파서 — video 디코더 없이 수 ms 안에 길이·해상도 추출 */
+  function readBoxHeader(dv, offset, totalLen) {
+    if (offset + 8 > totalLen) return null;
+    let size = dv.getUint32(offset, false);
+    const type = String.fromCharCode(
+      dv.getUint8(offset + 4),
+      dv.getUint8(offset + 5),
+      dv.getUint8(offset + 6),
+      dv.getUint8(offset + 7)
+    );
+    let headerSize = 8;
+    if (size === 1) {
+      if (offset + 16 > totalLen) return null;
+      const hi = dv.getUint32(offset + 8, false);
+      const lo = dv.getUint32(offset + 12, false);
+      size = hi * 4294967296 + lo;
+      headerSize = 16;
+    } else if (size === 0) {
+      size = totalLen - offset;
+    }
+    if (size < headerSize || offset + size > totalLen) return null;
+    return { size, type, headerSize };
+  }
+
+  function parseMoovBuffer(buf) {
+    const dv = new DataView(buf);
+    const len = buf.byteLength;
+    let duration = 0;
+    let width = 0;
+    let height = 0;
+
+    const walk = (start, end, depth) => {
+      if (depth > 4) return;
+      let pos = start;
+      while (pos + 8 <= end) {
+        const box = readBoxHeader(dv, pos, end);
+        if (!box) break;
+        const bodyStart = pos + box.headerSize;
+        const bodyEnd = pos + box.size;
+        if (box.type === 'mvhd') {
+          if (bodyStart + 4 <= bodyEnd) {
+            const ver = dv.getUint8(bodyStart);
+            if (ver === 0 && bodyStart + 20 <= bodyEnd) {
+              const ts = dv.getUint32(bodyStart + 12, false);
+              const dur = dv.getUint32(bodyStart + 16, false);
+              if (ts > 0 && dur > 0) duration = dur / ts;
+            } else if (ver === 1 && bodyStart + 32 <= bodyEnd) {
+              const ts = dv.getUint32(bodyStart + 20, false);
+              const hi = dv.getUint32(bodyStart + 24, false);
+              const lo = dv.getUint32(bodyStart + 28, false);
+              const dur = hi * 4294967296 + lo;
+              if (ts > 0 && dur > 0) duration = dur / ts;
+            }
+          }
+        } else if (box.type === 'tkhd') {
+          if (bodyStart + 4 <= bodyEnd) {
+            const ver = dv.getUint8(bodyStart);
+            const wOff = ver === 1 ? bodyStart + 88 : bodyStart + 76;
+            if (wOff + 8 <= bodyEnd) {
+              const w = dv.getUint32(wOff, false) / 65536;
+              const h = dv.getUint32(wOff + 4, false) / 65536;
+              if (w >= 16 && h >= 16 && w * h > width * height) {
+                width = Math.round(w);
+                height = Math.round(h);
+              }
+            }
+          }
+        } else if (box.type === 'trak' || box.type === 'moov') {
+          walk(bodyStart, bodyEnd, depth + 1);
+        }
+        pos = bodyEnd;
+      }
+    };
+
+    walk(0, len, 0);
+    return (duration > 0 || (width > 0 && height > 0)) ? { duration, width, height } : null;
+  }
+
+  async function parseMp4Meta(file) {
+    try {
+      const size = file.size || 0;
+      if (size < 16) return null;
+      let offset = 0;
+      let hops = 0;
+      while (offset + 8 <= size && hops < 64) {
+        hops += 1;
+        const headBuf = await file.slice(offset, Math.min(size, offset + 16)).arrayBuffer();
+        const box = readBoxHeader(new DataView(headBuf), 0, headBuf.byteLength + Math.max(0, size - (offset + headBuf.byteLength)));
+        if (!box) break;
+        if (box.type === 'moov') {
+          if (box.size > 32 * 1024 * 1024) return null;
+          const moovBuf = await file.slice(offset, offset + box.size).arrayBuffer();
+          return parseMoovBuffer(moovBuf);
+        }
+        offset += box.size;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   async function analyzeItemsInBackground(targets) {
-    // iPadOS Safari에서 여러 video 디코더를 동시에 열면 서로 굶거나 검정 프레임을 반환하므로 1개씩 안정적으로 처리
+    // 1단계: MP4/MOV 헤더(moov) 직접 읽기로 길이·해상도 즉시 채우기 (병렬 6개, 수십 ms 수준)
+    let hdrIdx = 0;
+    const hdrWorker = async () => {
+      while (hdrIdx < targets.length) {
+        const entry = targets[hdrIdx++];
+        if (!entry || !entry.file || !state.items.includes(entry)) continue;
+        const fast = await parseMp4Meta(entry.file);
+        if (!fast || !state.items.includes(entry)) continue;
+        let changed = false;
+        if (fast.duration > 0 && entry.duration <= 0) { entry.duration = fast.duration; changed = true; }
+        if (fast.width > 0 && entry.width <= 0) { entry.width = fast.width; changed = true; }
+        if (fast.height > 0 && entry.height <= 0) { entry.height = fast.height; changed = true; }
+        if (changed) renderAll();
+      }
+    };
+    const hdrJobs = [];
+    for (let i = 0; i < Math.min(6, targets.length); i++) hdrJobs.push(hdrWorker());
+    await Promise.all(hdrJobs);
+
+    // 2단계: 썸네일(및 헤더로 못 읽은 형식의 메타데이터)은 iPadOS Safari 디코더 안정성을 위해 1개씩 추출
     const CONCURRENCY = 1;
     let cursor = 0;
     const worker = async () => {
       while (cursor < targets.length) {
         const entry = targets[cursor++];
         if (!entry || !entry.file) continue;
-        // 이미 삭제된 항목이면 건너뛴다
         if (!state.items.includes(entry)) continue;
         try {
           const meta = await analyzeVideo(entry.file);
