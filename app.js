@@ -478,55 +478,60 @@
         resolve(val);
       };
       const draw = () => {
-        requestAnimationFrame(() => {
-          try {
-            const maxSide = 480;
-            const scale = Math.min(1, maxSide / Math.max(w, h));
-            const cw = Math.max(1, Math.round(w * scale));
-            const ch = Math.max(1, Math.round(h * scale));
-            const canvas = document.createElement('canvas');
-            canvas.width = cw;
-            canvas.height = ch;
-            const ctx = canvas.getContext('2d', { willReadFrequently: true });
-            ctx.fillStyle = '#000';
-            ctx.fillRect(0, 0, cw, ch);
-            const s = Math.min(cw / w, ch / h);
-            const dw = w * s;
-            const dh = h * s;
-            ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
-            finish({ dataUrl: canvas.toDataURL('image/jpeg', 0.8), black: isMostlyBlack(ctx, cw, ch) });
-          } catch (_) {
-            finish(null);
-          }
-        });
+        try {
+          const maxSide = 280;
+          const scale = Math.min(1, maxSide / Math.max(w, h));
+          const cw = Math.max(1, Math.round(w * scale));
+          const ch = Math.max(1, Math.round(h * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = cw;
+          canvas.height = ch;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.fillStyle = '#000';
+          ctx.fillRect(0, 0, cw, ch);
+          const s = Math.min(cw / w, ch / h);
+          const dw = w * s;
+          const dh = h * s;
+          ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
+          finish({ dataUrl: canvas.toDataURL('image/jpeg', 0.68), black: isMostlyBlack(ctx, cw, ch) });
+        } catch (_) {
+          finish(null);
+        }
+      };
+      const triggerDraw = () => {
+        if (typeof video.requestVideoFrameCallback === 'function') {
+          video.requestVideoFrameCallback(() => draw());
+        } else {
+          requestAnimationFrame(draw);
+        }
       };
       const onSeeked = () => {
         video.removeEventListener('seeked', onSeeked);
-        setTimeout(draw, 60);
+        triggerDraw();
       };
       video.addEventListener('seeked', onSeeked, { once: true });
       try {
         video.currentTime = target;
       } catch (_) {
-        setTimeout(draw, 60);
+        setTimeout(triggerDraw, 16);
       }
       setTimeout(() => {
         video.removeEventListener('seeked', onSeeked);
         if (video.readyState >= 2) draw();
         else finish(null);
-      }, 4500);
+      }, 1800);
     });
   }
 
   async function captureThumb(video, duration, w, h) {
-    const firstTarget = duration > 1.5 ? Math.min(1.0, Math.max(0.2, duration * 0.08)) : Math.max(0.05, duration * 0.25);
-    const clamped1 = Math.min(firstTarget, Math.max(0, duration - 0.05));
+    const firstTarget = duration > 0.5 ? Math.min(0.15, Math.max(0.03, duration * 0.05)) : 0.03;
+    const clamped1 = Math.min(firstTarget, Math.max(0, duration - 0.02));
     const first = await seekAndDraw(video, clamped1, w, h);
     if (first && first.dataUrl && !first.black) return first.dataUrl;
-    if (duration > 1.5) {
-      const retryTarget = Math.min(3.5, Math.max(1.2, duration * 0.28));
+    if (duration > 1.0) {
+      const retryTarget = Math.min(1.2, Math.max(0.4, duration * 0.15));
       const clamped2 = Math.min(retryTarget, Math.max(0, duration - 0.05));
-      if (Math.abs(clamped2 - clamped1) > 0.3) {
+      if (Math.abs(clamped2 - clamped1) > 0.2) {
         const second = await seekAndDraw(video, clamped2, w, h);
         if (second && second.dataUrl && !second.black) return second.dataUrl;
         if (second && second.dataUrl) return second.dataUrl;
@@ -549,7 +554,7 @@
         done = true;
         cleanup();
         resolve({ duration: 0, width: 0, height: 0, thumbnail: null, pendingMeta: true });
-      }, 20000);
+      }, 8000);
 
       const cleanup = () => {
         try {
@@ -594,7 +599,7 @@
               setTimeout(() => {
                 video.removeEventListener('durationchange', onDur);
                 res(isFinite(video.duration) ? video.duration : 0);
-              }, 2000);
+              }, 600);
             });
           }
           if (!isFinite(duration) || duration < 0) duration = 0;
@@ -720,8 +725,17 @@
     return null;
   }
 
+  let _renderRaf = null;
+  function scheduleRender() {
+    if (_renderRaf != null) return;
+    _renderRaf = requestAnimationFrame(() => {
+      _renderRaf = null;
+      renderAll();
+    });
+  }
+
   async function analyzeItemsInBackground(targets) {
-    // 1단계: MP4/MOV 헤더(moov) 직접 읽기로 길이·해상도 즉시 채우기 (병렬 6개, 수십 ms 수준)
+    // 1단계: MP4/MOV 헤더(moov) 직접 읽기 (병렬 6개)
     let hdrIdx = 0;
     const hdrWorker = async () => {
       while (hdrIdx < targets.length) {
@@ -733,15 +747,14 @@
         if (fast.duration > 0 && entry.duration <= 0) { entry.duration = fast.duration; changed = true; }
         if (fast.width > 0 && entry.width <= 0) { entry.width = fast.width; changed = true; }
         if (fast.height > 0 && entry.height <= 0) { entry.height = fast.height; changed = true; }
-        if (changed) renderAll();
+        if (changed) scheduleRender();
       }
     };
     const hdrJobs = [];
     for (let i = 0; i < Math.min(6, targets.length); i++) hdrJobs.push(hdrWorker());
-    await Promise.all(hdrJobs);
 
-    // 2단계: 썸네일(및 헤더로 못 읽은 형식의 메타데이터)은 iPadOS Safari 디코더 안정성을 위해 1개씩 추출
-    const CONCURRENCY = 1;
+    // 2단계: 썸네일 추출은 헤더 파싱 완료를 기다리지 않고 즉시 동시 시작 (병렬 2개)
+    const CONCURRENCY = 2;
     let cursor = 0;
     const worker = async () => {
       while (cursor < targets.length) {
@@ -755,15 +768,15 @@
           if (meta.width > 0) entry.width = meta.width;
           if (meta.height > 0) entry.height = meta.height;
           if (meta.thumbnail) entry.thumbnail = meta.thumbnail;
-          renderAll();
+          scheduleRender();
         } catch (_) {
           // Safari가 못 읽는 코덱이어도 목록에는 유지한다(병합·외부 앱 열기 가능)
         }
       }
     };
-    const jobs = [];
-    for (let i = 0; i < Math.min(CONCURRENCY, targets.length); i++) jobs.push(worker());
-    await Promise.all(jobs);
+    const thumbJobs = [];
+    for (let i = 0; i < Math.min(CONCURRENCY, targets.length); i++) thumbJobs.push(worker());
+    await Promise.all([...hdrJobs, ...thumbJobs]);
   }
 
   async function addFiles(fileList, insertAfterIndex) {
