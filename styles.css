@@ -335,11 +335,13 @@ button {
 /* ---------------- 클립 카드 ---------------- */
 
 .clip-card {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: stretch;
-  gap: 6px;
-  padding: 4px 5px;
+  display: grid;
+  grid-template-columns: auto auto minmax(128px, 44%) minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 4px;
+  padding: 5px 6px;
   background: var(--surface);
   border-radius: 10px;
   position: relative;
@@ -354,17 +356,20 @@ button {
 }
 
 .clip-index {
+  grid-column: 1;
+  grid-row: 1 / 3;
   font-size: 13px;
   font-weight: 700;
   color: var(--text-2);
   min-width: 16px;
   text-align: right;
   font-variant-numeric: tabular-nums;
-  flex: 0 0 auto;
   align-self: center;
 }
 
 .clip-grip {
+  grid-column: 2;
+  grid-row: 1 / 3;
   width: 18px;
   height: auto;
   align-self: stretch;
@@ -377,7 +382,6 @@ button {
   justify-content: center;
   cursor: grab;
   touch-action: none;
-  flex: 0 0 auto;
   border-radius: 6px;
 }
 .clip-grip .ic {
@@ -390,13 +394,12 @@ button {
 }
 
 .clip-thumb {
-  flex: 0 0 48%;
-  max-width: 260px;
-  min-width: 136px;
-  align-self: stretch;
+  grid-column: 3;
+  grid-row: 1 / 3;
+  width: 100%;
   min-height: 92px;
+  align-self: stretch;
   aspect-ratio: 16 / 9;
-  height: auto;
   border-radius: 8px;
   border: 1px solid var(--sep);
   background: #000;
@@ -453,11 +456,13 @@ button {
 }
 
 .clip-info {
-  flex: 1 1 150px;
+  grid-column: 4;
+  grid-row: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
+  align-self: end;
 }
 
 .clip-title-row {
@@ -521,11 +526,14 @@ button {
 }
 
 .clip-actions {
+  grid-column: 4;
+  grid-row: 2;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
-  flex: 0 0 auto;
+  margin-left: 0;
+  align-self: start;
 }
 
 .icon-btn {
