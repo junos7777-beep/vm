@@ -352,6 +352,7 @@
     if (missing) thumbInner = '<svg class="ic"><use href="#i-warn"/></svg>';
     else if (item.thumbnail)
       thumbInner = `<img src="${item.thumbnail}" alt="" draggable="false"><span class="thumb-play"><svg class="ic"><use href="#i-next"/></svg></span>`;
+    else if (item.thumbPending) thumbInner = '<span class="thumb-loading" aria-label="미리보기 불러오는 중"></span>';
     else thumbInner = '<svg class="ic"><use href="#i-film"/></svg>';
 
     return `
@@ -491,74 +492,66 @@
     }
   }
 
-  function seekAndDraw(video, target, w, h) {
+  /* 조건이 참이 되거나 시간이 다 될 때까지 대기 */
+  function waitFor(check, ms) {
     return new Promise((resolve) => {
-      let settled = false;
-      const finish = (val) => {
-        if (settled) return;
-        settled = true;
-        resolve(val);
-      };
-      const draw = () => finish(drawVideoFrame(video, w, h));
-      const onSeeked = () => {
-        video.removeEventListener('seeked', onSeeked);
-        draw();
-      };
-      video.addEventListener('seeked', onSeeked, { once: true });
-      try {
-        video.currentTime = target;
-      } catch (_) {
-        draw();
-      }
-      setTimeout(() => {
-        video.removeEventListener('seeked', onSeeked);
-        if (video.readyState >= 2) draw();
-        else finish(null);
-      }, 1500);
+      const started = Date.now();
+      (function poll() {
+        if (check()) return resolve(true);
+        if (Date.now() - started >= ms) return resolve(false);
+        setTimeout(poll, 30);
+      })();
     });
   }
 
   async function captureThumb(video, duration, w, h) {
-    // 1) preload="auto" 상태에서 loadeddata(readyState >= 2) 대기 후 즉시 캡처
-    if (video.readyState < 2) {
-      await new Promise((res) => {
-        let done = false;
-        const fin = () => { if (!done) { done = true; res(); } };
-        video.addEventListener('loadeddata', fin, { once: true });
-        video.addEventListener('canplay', fin, { once: true });
-        setTimeout(fin, 1500);
-      });
-    }
-    let first = video.readyState >= 2 ? drawVideoFrame(video, w, h) : null;
-    if (first && first.dataUrl && !first.black) return first.dataUrl;
+    const hasFrame = () => video.readyState >= 2 && !video.seeking;
 
-    // 2) readyState < 2 이거나 첫 프레임이 검정이면 0.1초(또는 0.5초)로 시크해 프레임 강제 디코딩
-    const target = (first && first.black && duration > 0.6)
-      ? Math.min(0.5, Math.max(0.1, duration * 0.1))
-      : Math.min(0.1, Math.max(0.01, duration * 0.05));
-    const second = await seekAndDraw(video, target, w, h);
-    if (second && second.dataUrl && !second.black) return second.dataUrl;
-    if (second && second.dataUrl) return second.dataUrl;
-    return first ? first.dataUrl : null;
+    // 1) iOS Safari는 재생을 시작해야 영상 데이터를 읽는 경우가 많으므로 무음 재생으로 디코딩을 깨운다
+    try {
+      const p = video.play();
+      if (p && p.catch) p.catch(() => {});
+    } catch (_) {}
+    await waitFor(() => hasFrame() && video.currentTime > 0, 1200);
+    try { video.pause(); } catch (_) {}
+
+    let best = hasFrame() ? drawVideoFrame(video, w, h) : null;
+    if (best && !best.black) return best.dataUrl;
+
+    // 2) 프레임이 없거나 검정이면 조금 뒤 장면으로 이동해 다시 캡처
+    const targets = duration > 0 ? [Math.min(0.5, duration * 0.1), Math.min(3, duration * 0.4)] : [0.1];
+    for (const t of targets) {
+      try { video.currentTime = t; } catch (_) { continue; }
+      if (!(await waitFor(hasFrame, 2000))) continue;
+      await new Promise((res) => setTimeout(res, 50));
+      const shot = drawVideoFrame(video, w, h);
+      if (!shot) continue;
+      best = shot;
+      if (!shot.black) break;
+    }
+    return best ? best.dataUrl : null;
   }
 
   function analyzeVideo(file) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
       const video = document.createElement('video');
-      let done = false;
-      // iPadOS Safari 하드웨어 디코더는 DOM에 붙지 않은 video에서 검정 프레임을 반환할 수 있으므로 숨겨서 DOM에 부착
-      video.style.cssText = 'position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;';
-      document.body.appendChild(video);
+      let started = false;
+      let closed = false;
+      // 화면 밖(left:-9999px)에 두면 iOS Safari가 디코딩하지 않을 수 있으므로 화면 안에 투명하게 둔다
+      video.style.cssText = 'position:fixed;left:0;top:0;width:64px;height:64px;opacity:0.01;pointer-events:none;z-index:-1;';
+      video.preload = 'auto';
+      video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      video.setAttribute('muted', '');
+      video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
 
-      const softTimer = setTimeout(() => {
-        if (done) return;
-        done = true;
-        cleanup();
-        resolve({ duration: 0, width: 0, height: 0, thumbnail: null, pendingMeta: true });
-      }, 8000);
-
-      const cleanup = () => {
+      const close = () => {
+        if (closed) return false;
+        closed = true;
+        clearTimeout(timer);
         try {
           video.pause();
           video.removeAttribute('src');
@@ -566,62 +559,36 @@
           video.remove();
         } catch (_) {}
         try { URL.revokeObjectURL(url); } catch (_) {}
+        return true;
       };
-      const fail = (err) => {
-        if (done) return;
-        done = true;
-        clearTimeout(softTimer);
-        cleanup();
-        reject(err);
-      };
+      const done = (meta) => { if (close()) resolve(meta); };
+      const fail = () => { if (close()) reject(new Error('브라우저에서 읽을 수 없는 동영상 형식입니다.')); };
+      const timer = setTimeout(() => done({ duration: 0, width: 0, height: 0, thumbnail: null }), 12000);
 
-      video.preload = 'auto';
-      video.muted = true;
-      video.playsInline = true;
-      video.setAttribute('muted', '');
-      video.setAttribute('playsinline', '');
-      video.setAttribute('webkit-playsinline', '');
-
-      const finish = async () => {
-        if (done) return;
-        done = true;
-        clearTimeout(softTimer);
-        try {
-          let duration = video.duration;
-          if (!isFinite(duration) || duration <= 0) {
-            duration = await new Promise((res) => {
-              const onDur = () => {
-                if (isFinite(video.duration) && video.duration > 0) {
-                  video.removeEventListener('durationchange', onDur);
-                  res(video.duration);
-                }
-              };
-              video.addEventListener('durationchange', onDur);
-              try { video.currentTime = 1e7; } catch (_) {}
-              setTimeout(() => {
-                video.removeEventListener('durationchange', onDur);
-                res(isFinite(video.duration) ? video.duration : 0);
-              }, 600);
-            });
-          }
-          if (!isFinite(duration) || duration < 0) duration = 0;
-          const width = video.videoWidth || 0;
-          const height = video.videoHeight || 0;
-          let thumbnail = null;
-          if (width && height) {
-            try { thumbnail = await captureThumb(video, duration, width, height); } catch (_) { thumbnail = null; }
-          }
-          cleanup();
-          resolve({ duration, width, height, thumbnail });
-        } catch (err) {
-          done = false;
-          fail(err);
+      const onMeta = async () => {
+        if (started || closed) return;
+        started = true;
+        let duration = video.duration;
+        if (!isFinite(duration) || duration <= 0) {
+          try { video.currentTime = 1e7; } catch (_) {}
+          await waitFor(() => isFinite(video.duration) && video.duration > 0, 600);
+          duration = isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
         }
+        await waitFor(() => video.videoWidth > 0, 500);
+        const width = video.videoWidth || 0;
+        const height = video.videoHeight || 0;
+        let thumbnail = null;
+        if (width && height && !closed) {
+          try { thumbnail = await captureThumb(video, duration, width, height); } catch (_) {}
+        }
+        done({ duration, width, height, thumbnail });
       };
 
-      video.addEventListener('loadedmetadata', finish, { once: true });
-      video.addEventListener('error', () => fail(new Error('브라우저에서 읽을 수 없는 동영상 형식입니다.')), { once: true });
+      video.addEventListener('loadedmetadata', onMeta);
+      video.addEventListener('error', fail);
+      document.body.appendChild(video);
       video.src = url;
+      video.load();
     });
   }
 
@@ -689,8 +656,10 @@
               const w = dv.getUint32(wOff, false) / 65536;
               const h = dv.getUint32(wOff + 4, false) / 65536;
               if (w >= 16 && h >= 16 && w * h > width * height) {
-                width = Math.round(w);
-                height = Math.round(h);
+                // 회전 행렬이 90°/270°이면 가로·세로를 바꾼다
+                const rotated = dv.getInt32(wOff - 36, false) === 0 && dv.getInt32(wOff - 32, false) !== 0;
+                width = Math.round(rotated ? h : w);
+                height = Math.round(rotated ? w : h);
               }
             }
           }
@@ -756,29 +725,36 @@
     for (let i = 0; i < Math.min(6, targets.length); i++) hdrJobs.push(hdrWorker());
 
     // 2단계: 썸네일 추출은 iPadOS Safari 하드웨어 디코더 경합 방지를 위해 1개씩 순차 처리
-    const CONCURRENCY = 1;
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < targets.length) {
-        const entry = targets[cursor++];
-        if (!entry || !entry.file) continue;
-        if (!state.items.includes(entry)) continue;
-        try {
-          const meta = await analyzeVideo(entry.file);
-          if (!state.items.includes(entry)) continue;
-          if (meta.duration > 0) entry.duration = meta.duration;
-          if (meta.width > 0) entry.width = meta.width;
-          if (meta.height > 0) entry.height = meta.height;
-          if (meta.thumbnail) entry.thumbnail = meta.thumbnail;
-          scheduleRender();
-        } catch (_) {
-          // Safari가 못 읽는 코덱이어도 목록에는 유지한다(병합·외부 앱 열기 가능)
-        }
-      }
-    };
-    const thumbJobs = [];
-    for (let i = 0; i < Math.min(CONCURRENCY, targets.length); i++) thumbJobs.push(worker());
-    await Promise.all([...hdrJobs, ...thumbJobs]);
+    // 헤더 읽기와 동시에 시작하며, 여러 번 파일을 추가해도 하나의 대기열을 쓴다
+    targets.forEach((entry) => {
+      thumbQueue = thumbQueue.then(() => loadThumb(entry)).catch(() => {});
+    });
+    await Promise.all(hdrJobs);
+  }
+
+  let thumbQueue = Promise.resolve();
+
+  async function loadThumb(entry) {
+    // 복제본도 같은 파일이면 함께 갱신
+    const sameFile = () => state.items.filter((it) => it.file === entry.file);
+    if (!entry.file || !sameFile().length) return;
+    let meta = null;
+    try {
+      meta = await analyzeVideo(entry.file);
+      // 일시적인 디코더 지연에 대비해 한 번 더 시도
+      if (!meta.thumbnail) meta = await analyzeVideo(entry.file);
+    } catch (_) {
+      // Safari가 못 읽는 코덱이어도 목록에는 유지한다(병합·외부 앱 열기 가능)
+    }
+    sameFile().forEach((it) => {
+      it.thumbPending = false;
+      if (!meta) return;
+      if (meta.duration > 0) it.duration = meta.duration;
+      if (meta.width > 0) it.width = meta.width;
+      if (meta.height > 0) it.height = meta.height;
+      if (meta.thumbnail) it.thumbnail = meta.thumbnail;
+    });
+    scheduleRender();
   }
 
   async function addFiles(fileList, insertAfterIndex) {
@@ -808,6 +784,7 @@
         height: 0,
         fileSizeMB: file.size / (1024 * 1024),
         thumbnail: null,
+        thumbPending: true,
         missing: false,
         cachedName: null,
         seq: nextSeq(),

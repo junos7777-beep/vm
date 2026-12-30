@@ -1325,3 +1325,14 @@ button {
     transition: none !important;
   }
 }
+
+/* 썸네일 불러오는 중 표시 */
+.thumb-loading {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 3px solid rgba(127, 127, 127, 0.3);
+  border-top-color: #5C6BF5;
+  animation: thumb-spin 0.8s linear infinite;
+}
+@keyframes thumb-spin { to { transform: rotate(360deg); } }
