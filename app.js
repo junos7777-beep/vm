@@ -507,14 +507,13 @@
       const url = URL.createObjectURL(file);
       const video = document.createElement('video');
       let done = false;
-      // 큰 파일·iCloud 파일·다중 선택 시에도 시간 초과로 파일을 버리지 않는다.
-      // 15초 내 메타데이터가 안 오면 일단 목록에 추가해 두고(병합 가능), 실제 오류가 날 때만 실패 처리.
+      // 다중 선택 시에도 오래 기다리지 않도록 짧은 소프트 타임아웃(5초) 후 넘긴다.
       const softTimer = setTimeout(() => {
         if (done) return;
         done = true;
         cleanup();
         resolve({ duration: 0, width: 0, height: 0, thumbnail: null, pendingMeta: true });
-      }, 15000);
+      }, 5000);
 
       const cleanup = () => {
         try {
@@ -582,6 +581,33 @@
 
   /* ----------------------------- 항목 추가/편집 ----------------------------- */
 
+  async function analyzeItemsInBackground(targets) {
+    const CONCURRENCY = 3;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < targets.length) {
+        const entry = targets[cursor++];
+        if (!entry || !entry.file) continue;
+        // 이미 삭제된 항목이면 건너뛴다
+        if (!state.items.includes(entry)) continue;
+        try {
+          const meta = await analyzeVideo(entry.file);
+          if (!state.items.includes(entry)) continue;
+          if (meta.duration > 0) entry.duration = meta.duration;
+          if (meta.width > 0) entry.width = meta.width;
+          if (meta.height > 0) entry.height = meta.height;
+          if (meta.thumbnail) entry.thumbnail = meta.thumbnail;
+          renderAll();
+        } catch (_) {
+          // Safari가 못 읽는 코덱이어도 목록에는 유지한다(병합·외부 앱 열기 가능)
+        }
+      }
+    };
+    const jobs = [];
+    for (let i = 0; i < Math.min(CONCURRENCY, targets.length); i++) jobs.push(worker());
+    await Promise.all(jobs);
+  }
+
   async function addFiles(fileList, insertAfterIndex) {
     const files = Array.from(fileList || []);
     if (!files.length) return;
@@ -596,46 +622,38 @@
       return;
     }
 
+    // 1) 모든 파일을 기다리지 않고 즉시 목록에 추가
+    const added = [];
     let offset = 0;
-    const failed = [];
-    let pendingCount = 0;
     for (const file of videos) {
-      try {
-        const meta = await analyzeVideo(file);
-        if (meta.pendingMeta) pendingCount += 1;
-        const item = {
-          id: uuid(),
-          file,
-          title: file.name || 'PhotosVideo.mp4',
-          duration: meta.duration || 0,
-          width: meta.width || 0,
-          height: meta.height || 0,
-          fileSizeMB: file.size / (1024 * 1024),
-          thumbnail: meta.thumbnail || null,
-          missing: false,
-          cachedName: null,
-          seq: nextSeq(),
-        };
-        if (insertAfterIndex != null && insertAfterIndex >= 0) {
-          const idx = Math.min(state.items.length, insertAfterIndex + 1 + offset);
-          state.items.splice(idx, 0, item);
-          offset += 1;
-        } else {
-          state.items.push(item);
-        }
-        renderAll();
-      } catch (err) {
-        failed.push(`${file.name}: ${(err && err.message) || '동영상을 읽을 수 없습니다.'}`);
+      const item = {
+        id: uuid(),
+        file,
+        title: file.name || 'PhotosVideo.mp4',
+        duration: 0,
+        width: 0,
+        height: 0,
+        fileSizeMB: file.size / (1024 * 1024),
+        thumbnail: null,
+        missing: false,
+        cachedName: null,
+        seq: nextSeq(),
+      };
+      if (insertAfterIndex != null && insertAfterIndex >= 0) {
+        const idx = Math.min(state.items.length, insertAfterIndex + 1 + offset);
+        state.items.splice(idx, 0, item);
+        offset += 1;
+      } else {
+        state.items.push(item);
       }
+      added.push(item);
     }
     renderAll();
-    if (pendingCount) {
-      toast(`${pendingCount}개는 정보 읽기가 늦어져 목록에 먼저 추가했어요.`);
-    }
+    toast(`${added.length}개 추가 완료! 썸네일·길이는 뒤에서 채우는 중...`);
     if (skipped.length) toast(`동영상이 아닌 파일 ${skipped.length}개는 건너뛰었습니다.`);
-    if (failed.length) {
-      await showAlert('일부 파일 실패', failed.join('\n'));
-    }
+
+    // 2) 썸네일·길이·해상도는 병렬(3개씩)로 백그라운드에서 채우기
+    analyzeItemsInBackground(added);
   }
 
   function moveItem(from, to) {
