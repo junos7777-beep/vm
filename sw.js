@@ -5,7 +5,7 @@
  */
 'use strict';
 
-const SHELL_CACHE = 'videomerger-shell-v23';
+const SHELL_CACHE = 'videomerger-shell-v25';
 const CDN_CACHE = 'videomerger-cdn-v1';
 
 const SHELL_ASSETS = [
@@ -89,6 +89,9 @@ self.addEventListener('fetch', (event) => {
     })());
     return;
   }
+
+  // 압축파일 다운로드는 캐시하지 않고 바로 내려받게 한다
+  if (url.pathname.endsWith('.zip')) return;
 
   // 4) 같은 출처 정적 자산: 캐시 우선 + 백그라운드 갱신 (stale-while-revalidate)
   event.respondWith((async () => {

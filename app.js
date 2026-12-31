@@ -344,6 +344,13 @@
     $('btnMergePassthrough').disabled = disabled;
   }
 
+  function thumbAspectStyle(item) {
+    const w = Math.round(item.width || 0);
+    const h = Math.round(item.height || 0);
+    if (w < 2 || h < 2) return '';
+    return ` style="aspect-ratio:${w} / ${h}"`;
+  }
+
   function clipCardHTML(item, index, count) {
     const missing = !!item.missing;
     const isFirst = index === 0;
@@ -359,7 +366,7 @@
     <article class="clip-card" data-id="${item.id}" data-index="${index}">
       <button class="clip-grip" type="button" data-action="grip" aria-label="끌어서 순서 바꾸기" title="끌어서 순서 바꾸기"><svg class="ic"><use href="#i-grip"/></svg></button>
       <span class="clip-index">${index + 1}</span>
-      <button class="clip-thumb ${missing ? 'missing' : ''}" type="button" data-action="play" ${missing ? 'disabled' : ''} aria-label="${esc(item.title)} 재생">${thumbInner}</button>
+      <button class="clip-thumb ${missing ? 'missing' : ''}" type="button" data-action="play" ${missing ? 'disabled' : ''} aria-label="${esc(item.title)} 재생"${thumbAspectStyle(item)}>${thumbInner}</button>
       <div class="clip-info">
         <div class="clip-title-row">
           <span class="clip-title" title="${esc(item.title)}">${esc(item.title)}</span>
@@ -454,23 +461,33 @@
     return !!(m && VIDEO_EXTS.indexOf(m[1].toLowerCase()) >= 0);
   }
 
+  /* iPad 사진/파일 미리보기와 같은 포스터:
+   * AVAssetImageGenerator 기본값과 같이 시간 0의 첫 장면을 쓰고,
+   * preferredTransform(회전)과 화면비를 유지한 채 축소만 한다. */
+  const THUMB_MAX_SIDE = 640;
+  const THUMB_JPEG_QUALITY = 0.86;
+  const POSTER_TIME = 0;
+
+  function fitThumbSize(w, h) {
+    const scale = Math.min(1, THUMB_MAX_SIDE / Math.max(w, h, 1));
+    return {
+      cw: Math.max(1, Math.round(w * scale)),
+      ch: Math.max(1, Math.round(h * scale)),
+    };
+  }
+
   function drawVideoFrame(video, w, h) {
     try {
-      const maxSide = 260;
-      const scale = Math.min(1, maxSide / Math.max(w, h));
-      const cw = Math.max(1, Math.round(w * scale));
-      const ch = Math.max(1, Math.round(h * scale));
+      const { cw, ch } = fitThumbSize(w, h);
       const canvas = document.createElement('canvas');
       canvas.width = cw;
       canvas.height = ch;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const ctx = canvas.getContext('2d');
       ctx.fillStyle = '#000';
       ctx.fillRect(0, 0, cw, ch);
-      const s = Math.min(cw / w, ch / h);
-      const dw = w * s;
-      const dh = h * s;
-      ctx.drawImage(video, (cw - dw) / 2, (ch - dh) / 2, dw, dh);
-      return { dataUrl: canvas.toDataURL('image/jpeg', 0.65) };
+      // <video>는 재생과 같이 회전·픽셀 비율을 이미 적용한 화면을 준다.
+      ctx.drawImage(video, 0, 0, cw, ch);
+      return { dataUrl: canvas.toDataURL('image/jpeg', THUMB_JPEG_QUALITY) };
     } catch (_) {
       return null;
     }
@@ -488,24 +505,67 @@
     });
   }
 
-  const THUMB_SEC = 0.7; // 미리보기로 보여줄 장면(초)
+  function seekVideo(video, time) {
+    return new Promise((resolve) => {
+      const target = Math.max(0, time || 0);
+      if (video.readyState >= 2 && !video.seeking && Math.abs((video.currentTime || 0) - target) < 0.03) {
+        resolve(true);
+        return;
+      }
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        video.removeEventListener('seeked', onSeeked);
+        resolve(ok);
+      };
+      const onSeeked = () => finish(true);
+      video.addEventListener('seeked', onSeeked);
+      try { video.currentTime = target; } catch (_) { finish(false); }
+      setTimeout(() => finish(video.readyState >= 2 && !video.seeking), 1800);
+    });
+  }
+
+  function waitForPresentedFrame(video) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      if (typeof video.requestVideoFrameCallback === 'function') {
+        const timer = setTimeout(finish, 350);
+        try {
+          video.requestVideoFrameCallback(() => {
+            clearTimeout(timer);
+            finish();
+          });
+          return;
+        } catch (_) {}
+      }
+      setTimeout(finish, 70);
+    });
+  }
 
   async function captureThumb(video, w, h) {
-    const hasFrame = () => video.readyState >= 2 && !video.seeking;
+    const hasFrame = () => video.readyState >= 2 && video.videoWidth > 0 && !video.seeking;
 
-    // 1) iOS Safari는 재생을 시작해야 영상 데이터를 읽는 경우가 많으므로 무음 재생으로 디코딩을 깨운다
+    // iOS Safari는 재생을 시작해야 영상 데이터를 읽는 경우가 많으므로 무음 재생으로 디코딩을 깨운다
     try {
       const p = video.play();
       if (p && p.catch) p.catch(() => {});
     } catch (_) {}
-    await waitFor(() => hasFrame() && video.currentTime > 0, 1200);
+    await waitFor(() => hasFrame(), 1500);
     try { video.pause(); } catch (_) {}
 
-    // 2) 맨 처음으로 되돌려 첫 장면을 캡처
-    try { video.currentTime = isFinite(video.duration) && video.duration > 0 ? Math.min(THUMB_SEC, video.duration * 0.9) : THUMB_SEC; } catch (_) {}
+    // 아이패드 미리보기와 같이 첫 장면(시간 0)으로 되돌린다
+    await seekVideo(video, POSTER_TIME);
     await waitFor(hasFrame, 2000);
-    await new Promise((res) => setTimeout(res, 50));
-    const shot = hasFrame() ? drawVideoFrame(video, w, h) : null;
+    await waitForPresentedFrame(video);
+    const dw = video.videoWidth || w;
+    const dh = video.videoHeight || h;
+    const shot = hasFrame() && dw && dh ? drawVideoFrame(video, dw, dh) : null;
     return shot ? shot.dataUrl : null;
   }
 
@@ -610,8 +670,8 @@
         }
         return out;
       };
-      // 첫 키프레임부터 0.7초 지점 조금 뒤까지(B프레임 순서 보정 여유)
-      const limit = Math.min(count, 300);
+      // 첫 키프레임부터 시간 0 근처만 읽는다. B프레임 재정렬 여유만 둔다.
+      const limit = Math.min(count, 90);
       const deltas = expand(stts, limit);
       const offsets = expand(ctts, limit);
       const samples = [];
@@ -624,7 +684,7 @@
         if (!at) break;
         samples.push({ ...at, time: Math.round((pts - startPts) / timescale * 1e6) });
         dts += deltas[i] || 0;
-        if (dts / timescale > THUMB_SEC + 0.5) break;
+        if (dts / timescale > 0.4) break;
       }
       let rotation = 0;
       if (tkhd) {
@@ -644,20 +704,52 @@
     return null;
   }
 
+  function normQuarterTurn(deg) {
+    return ((Math.round(Number(deg) || 0) % 360) + 360) % 360;
+  }
+
   function drawFrame(frame, rotation) {
-    const w = frame.displayWidth || frame.width;
-    const h = frame.displayHeight || frame.height;
-    const scale = Math.min(1, 260 / Math.max(w, h));
-    const sw = Math.max(1, Math.round(w * scale));
-    const sh = Math.max(1, Math.round(h * scale));
+    // 컨테이너 회전은 VideoFrame에 실리지 않는 경우가 많다. 프레임 자체 회전이 있으면
+    // display 크기가 이미 바로 선 크기이므로 추가 회전 없이 그리고,
+    // 없으면 tkhd preferredTransform을 한 번만 적용한다.
+    const frameRotation = normQuarterTurn(frame.rotation);
+    const tkhdRotation = normQuarterTurn(rotation);
+    const flip = !!frame.flip;
+    let outW;
+    let outH;
+    let apply = 0;
+    let drawW;
+    let drawH;
+    if (frameRotation) {
+      outW = frame.displayWidth || frame.width;
+      outH = frame.displayHeight || frame.height;
+      drawW = outW;
+      drawH = outH;
+    } else {
+      const srcW = frame.displayWidth || frame.codedWidth || frame.width;
+      const srcH = frame.displayHeight || frame.codedHeight || frame.height;
+      apply = tkhdRotation;
+      const sideways = apply === 90 || apply === 270;
+      outW = sideways ? srcH : srcW;
+      outH = sideways ? srcW : srcH;
+      drawW = srcW;
+      drawH = srcH;
+    }
+    const fitted = fitThumbSize(outW, outH);
+    const cw = fitted.cw;
+    const ch = fitted.ch;
+    const scaleX = cw / Math.max(outW, 1);
+    const scaleY = ch / Math.max(outH, 1);
     const canvas = document.createElement('canvas');
-    const side = rotation === 90 || rotation === 270;
-    canvas.width = side ? sh : sw;
-    canvas.height = side ? sw : sh;
-    const ctx = canvas.getContext('2d');
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.rotate(rotation * Math.PI / 180);
-    ctx.drawImage(frame, -sw / 2, -sh / 2, sw, sh);
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.translate(cw / 2, ch / 2);
+    if (flip) ctx.scale(-1, 1);
+    if (apply) ctx.rotate((apply * Math.PI) / 180);
+    ctx.drawImage(frame, -(drawW * scaleX) / 2, -(drawH * scaleY) / 2, drawW * scaleX, drawH * scaleY);
     const px = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     let sum = 0;
     let n = 0;
@@ -665,7 +757,7 @@
       sum += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
       n += 1;
     }
-    return { url: canvas.toDataURL('image/jpeg', 0.65), light: sum / n };
+    return { url: canvas.toDataURL('image/jpeg', THUMB_JPEG_QUALITY), light: sum / n };
   }
 
   function decodeFrameAt(config, chunks, times, rotation) {
@@ -690,10 +782,14 @@
       try {
         decoder = new VideoDecoder({
           output: (frame) => {
-            // 0.7초 이하에서 가장 늦은 화면을 남긴다
-            if (settled || (last && frame.timestamp > THUMB_SEC * 1e6 + 1000)) return frame.close();
-            if (last) last.close();
-            last = frame;
+            // 시간 0에 가장 가까운, 가장 먼저 보여 줄 장면을 남긴다
+            if (settled) return frame.close();
+            if (!last || frame.timestamp < last.timestamp) {
+              if (last) last.close();
+              last = frame;
+            } else {
+              frame.close();
+            }
           },
           error: finish,
         });
@@ -752,7 +848,7 @@
       };
       const done = (meta) => { if (close()) resolve(meta); };
       const fail = () => { if (close()) reject(new Error('브라우저에서 읽을 수 없는 동영상 형식입니다.')); };
-      const timer = setTimeout(() => done({ duration: 0, width: 0, height: 0, thumbnail: null }), 5000);
+      const timer = setTimeout(() => done({ duration: 0, width: 0, height: 0, thumbnail: null }), 10000);
 
       const onMeta = async () => {
         if (started || closed) return;
@@ -913,31 +1009,23 @@
     const hdrJobs = [];
     for (let i = 0; i < Math.min(6, targets.length); i++) hdrJobs.push(hdrWorker());
 
-    // 2단계: 썸네일
+    // 2단계: 아이패드와 같은 첫 장면 미리보기. <video>가 재생 화면과 같은 회전·색을 쓰므로 먼저 쓰고,
+    // 실패하면 키프레임 직접 디코딩으로 보완한다.
     await Promise.all(hdrJobs);
 
-    // 먼저 키프레임 직접 디코딩(3개씩), 안 되는 파일만 <video> 방식으로 1개씩
     let next = 0;
-    const directWorker = async () => {
+    const posterWorker = async () => {
       while (next < targets.length) {
         const entry = targets[next++];
-        const sameFile = () => state.items.filter((it) => it.file === entry.file);
-        if (!entry.file || !sameFile().length) continue;
-        const shot = await directThumb(entry.file);
-        if (shot) {
-          sameFile().forEach((it) => { it.thumbnail = shot.url; it.thumbPending = false; });
-          scheduleRender();
-        }
-        // 실패했거나 완전히 검게 나오면 <video> 방식으로도 확인
-        if (!shot || shot.light <= 3) {
-          thumbQueue = thumbQueue.then(() => loadThumb(entry)).catch(() => {});
-        }
+        if (!entry || !entry.file) continue;
+        await loadThumb(entry);
       }
     };
-    await Promise.all([directWorker(), directWorker(), directWorker()]);
+    const workers = [];
+    const conc = Math.min(2, targets.length);
+    for (let i = 0; i < conc; i++) workers.push(posterWorker());
+    await Promise.all(workers);
   }
-
-  let thumbQueue = Promise.resolve();
 
   async function loadThumb(entry) {
     // 복제본도 같은 파일이면 함께 갱신
@@ -948,6 +1036,15 @@
       meta = await analyzeVideo(entry.file);
     } catch (_) {
       // Safari가 못 읽는 코덱이어도 목록에는 유지한다(병합·외부 앱 열기 가능)
+    }
+    if (!meta || !meta.thumbnail) {
+      try {
+        const shot = await directThumb(entry.file);
+        if (shot && shot.url) {
+          meta = meta || { duration: 0, width: 0, height: 0, thumbnail: null };
+          meta.thumbnail = shot.url;
+        }
+      } catch (_) {}
     }
     sameFile().forEach((it) => {
       it.thumbPending = false;
@@ -1002,7 +1099,7 @@
       added.push(item);
     }
     renderAll();
-    toast(`[v12] ${added.length}개 추가 완료! 썸네일·길이는 뒤에서 채우는 중...`);
+    toast(`${added.length}개 추가 완료! 미리보기·길이는 뒤에서 채우는 중...`);
     if (skipped.length) toast(`동영상이 아닌 파일 ${skipped.length}개는 건너뛰었습니다.`);
 
     // 2) 썸네일·길이·해상도는 병렬(3개씩)로 백그라운드에서 채우기
