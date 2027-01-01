@@ -1,207 +1,439 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes"><title>중복 파일 찾기</title>
-<meta name="claude:search" content="직접 고른 사진, 음악, 동영상, 문서에서 중복 파일을 찾는 어두운 화면의 웹앱. 파일 정보와 미리보기를 보고 삭제 후보 목록을 만든다.">
-<style>:root{color-scheme:dark;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);--bg:#0C0B10;--card:#17161C;--line:#2C2B33;--ac:#EC4899}
-*{box-sizing:border-box}body{font:15px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:#E8ECF4;max-width:820px;margin:auto;padding:20px 16px}
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>중복 파일 찾기 (v2)</title>
+<style>:root{color-scheme:dark;--bg:#0C0B10;--card:#17161C;--line:#2C2B33;--ac:#EC4899}
+*{box-sizing:border-box}
+body{font:15px/1.5 system-ui,-apple-system,sans-serif;background:var(--bg);color:#E8ECF4;max-width:820px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 16px calc(110px + env(safe-area-inset-bottom))}
 h2{color:var(--ac);font-size:28px;margin:4px 0 16px}
 button,.btn{font:inherit;display:inline-block;padding:10px 16px;margin:4px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:inherit;cursor:pointer}
-button.on,#run,#ok{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:700}
-input[type=number]{font:inherit;width:100%;padding:14px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:inherit}
-input[type=checkbox]{accent-color:var(--ac)}dialog{background:var(--card);color:inherit;border:1px solid var(--line);border-radius:20px;max-width:90%}
-#result{position:fixed;inset:0;overflow:auto;background:var(--bg);padding:env(safe-area-inset-top) 16px 40px;overscroll-behavior:contain}
-[hidden]{display:none!important}.bar{position:sticky;top:0;background:var(--bg);z-index:1;padding:8px 0;border-bottom:1px solid var(--line)}
+button.on{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:700}
+input[type=number],select{font:inherit;padding:12px 14px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:inherit}
+input[type=number]{width:100%}
+input[type=checkbox]{accent-color:var(--ac)}
+dialog{background:var(--card);color:inherit;border:1px solid var(--line);border-radius:20px;max-width:90%}
+#result{position:fixed;inset:0;overflow:auto;background:var(--bg);padding:calc(12px + env(safe-area-inset-top)) 16px calc(48px + env(safe-area-inset-bottom));overscroll-behavior:contain;z-index:20}
+[hidden]{display:none!important}
+.bar{position:sticky;top:0;background:var(--bg);z-index:2;padding:8px 0;border-bottom:1px solid var(--line)}
+.opts{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px;margin:10px 0;display:flex;flex-direction:column;gap:8px;font-size:14px}
+.opts label{display:flex;align-items:center;gap:8px;cursor:pointer}
 .g{margin:14px 0;padding:4px 12px;border:1px solid var(--line);border-radius:18px;background:var(--card)}
 .row{display:flex;gap:10px;align-items:center;padding:10px 0;touch-action:pan-y;user-select:none;-webkit-user-select:none}
-.row+.row{border-top:1px solid var(--line)}.row input{width:24px;height:24px;flex:none;touch-action:none}
-.info{flex:1;min-width:0;white-space:pre-line;overflow-wrap:anywhere;font-size:13px}.info::first-line{color:var(--ac);font-weight:700;font-size:15px}
-.pv{width:38%;flex:none}.pv img,.pv video,.pv audio{width:100%;max-height:180px;object-fit:contain;border-radius:12px}
-textarea{width:100%;height:120px;background:var(--card);color:inherit;border-radius:12px}body{padding-bottom:110px}
-nav{position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;background:#141318;border:1px solid var(--line);border-radius:28px;padding:6px}
-nav button{flex:1;border:0;background:none;margin:0;border-radius:22px;color:#A5A3AD;font-size:12px}nav button.on{background:#26252C;color:#fff}
-#run,#ok,#show,#find{background:linear-gradient(135deg,#FF8CC8,#EC4899 55%,#C0267A);color:#fff;box-shadow:0 0 18px #ec489966}</style>
-<link rel="apple-touch-icon" href="data:image/png;base64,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">
-<meta name="apple-mobile-web-app-title" content="중복정리"></head><body>
+.row+.row{border-top:1px solid var(--line)}
+.row input[type=checkbox]{width:24px;height:24px;flex:none;cursor:pointer}
+.info{flex:1;min-width:0;white-space:pre-line;overflow-wrap:anywhere;font-size:13px}
+.info::first-line{color:var(--ac);font-weight:700;font-size:15px}
+.pv{width:38%;flex:none;display:flex;align-items:center;justify-content:center}
+.pv img,.pv video,.pv audio{width:100%;max-height:180px;object-fit:contain;border-radius:12px}
+.pv .ph{width:100%;padding:20px 8px;text-align:center;font-size:12px;opacity:.7;border:1px dashed var(--line);border-radius:12px}
+textarea{width:100%;height:140px;background:var(--card);color:inherit;border:1px solid var(--line);border-radius:12px;padding:10px;margin-top:8px}
+nav{position:fixed;left:12px;right:12px;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;background:#141318;border:1px solid var(--line);border-radius:28px;padding:6px;z-index:10}
+nav button{flex:1;border:0;background:none;margin:0;border-radius:22px;color:#A5A3AD;font-size:12px}
+nav button.on{background:#26252C;color:#fff}
+#run,#ok,#show,#find,#done{background:linear-gradient(135deg,#FF8CC8,#EC4899 55%,#C0267A);color:#fff;box-shadow:0 0 18px #ec489966}</style>
+</head><body>
 <h2 id="title" style="margin-bottom:0"></h2><p id="sub" style="margin-top:0;opacity:.7"></p>
 <div data-t="1"><p style="margin-top:0">웹에서는 아래에서 추가한 파일 안에서 검색합니다.</p><div class="g" id="store" style="padding:14px"></div></div>
 <div data-t="013"><div id="cats"></div>
-<p><button id="open">＋ 파일 추가</button><button id="openAll">＋ 파일 전체 추가</button><br>
-<label class="btn" id="dirBtn">📁 폴더 추가<input type="file" id="dir" webkitdirectory hidden></label><label class="btn">📂 폴더 전체 추가<input type="file" id="dirAll" webkitdirectory hidden></label><label class="btn">🗜 ZIP으로 폴더 추가<input type="file" id="zip" accept=".zip" hidden></label><button id="clear">전체 비우기</button></p>
+<p><button id="open" type="button">＋ 파일 추가</button><button id="openAll" type="button">＋ 파일 전체 추가</button><br>
+<label class="btn" id="dirBtn">📁 폴더 추가<input type="file" id="dir" webkitdirectory multiple hidden></label>
+<label class="btn">📂 폴더 전체 추가<input type="file" id="dirAll" webkitdirectory multiple hidden></label>
+<label class="btn">🗜 ZIP으로 폴더 추가<input type="file" id="zip" accept=".zip,application/zip" hidden></label>
+<button id="clear" type="button">전체 비우기</button></p>
 <input type="file" id="files" multiple hidden>
-<p style="font-size:13px;opacity:.7">‘추가’는 선택한 항목만, ‘전체 추가’는 모든 종류를 담습니다.</p><p id="loaded"></p></div>
-<div data-t="0"><p><input id="min" type="number" min="1" max="100" placeholder="유사도 % (비우면 전체)"></p><button id="run">검사</button><button id="stop">중지</button></div>
-<div data-t="1"><select id="sort" class="btn"><option value="name">이름순</option><option value="size">용량순</option><option value="date">최신순</option></select><button id="show">파일 목록 보기</button></div>
-<div data-t="2"><p>웹앱은 아이패드의 앱을 조회하거나 삭제할 수 없습니다.</p><p><b>설정 → 일반 → iPad 저장 공간</b>에서 마지막 사용일을 보고 정리하세요.</p></div>
-<div data-t="3"><input id="word" type="search" enterkeyhint="search" placeholder="불러온 파일 이름 검색" style="font:inherit;padding:12px;width:70%"><button id="find">검색</button><div id="hits"></div></div>
+<p style="font-size:13px;opacity:.7">iPad 사진첩은 ‘파일 추가’로 여러 장을 고르세요. 웹앱은 실제 삭제 대신 정리 목록을 만듭니다.</p>
+<p id="loaded">불러온 파일 없음</p></div>
+
+<div data-t="0">
+  <div class="opts">
+    <label>검사 모드:
+      <select id="mode">
+        <option value="sim">유사도 검사 (해시 + SHA-256)</option>
+        <option value="name_size">동일 파일명 + 용량 기준</option>
+        <option value="size_only">동일 용량 기준 (빠른 검사)</option>
+      </select>
+    </label>
+    <label><input id="heicFallback" type="checkbox" checked> HEIC/디코딩 실패 시 파일명·용량 기반 Fallback 판별 사용</label>
+    <label><input id="batchMode" type="checkbox" checked> 대용량 배치 처리 (Safari 메모리 절약·청크 분석)</label>
+  </div>
+  <p><input id="min" type="number" min="1" max="100" placeholder="유사도 % (비우면 전체 목록, 기본 85 권장)"></p>
+  <button id="run" type="button">검사</button><button id="stop" type="button">중지</button>
+</div>
+
+<div data-t="1"><select id="sort" class="btn"><option value="name">이름순</option><option value="size">용량순</option><option value="date">최신순</option></select><button id="show" type="button">파일 목록 보기</button></div>
+<div data-t="2"><p>웹앱은 iPadOS의 설치 앱이나 시스템 앱을 조회·삭제할 수 없습니다.</p><p><b>설정 → 일반 → iPad 저장 공간</b>에서 확인하세요.</p></div>
+<div data-t="3"><input id="word" type="search" enterkeyhint="search" placeholder="불러온 파일 이름 검색" style="font:inherit;padding:12px;width:70%"><button id="find" type="button">검색</button><div id="hits"></div></div>
 <p id="status"></p><div id="live"></div>
-<dialog id="ask"><p>전체 파일 검색합니다.</p><button id="ok">확인</button><button id="cancel">취소</button></dialog>
+<dialog id="ask"><p>전체 파일 목록을 표시합니다.</p><button id="ok" type="button">확인</button><button id="cancel" type="button">취소</button></dialog>
 <nav id="nav"></nav>
-<div id="result" hidden><div class="bar"><button id="back">← 뒤로</button><button id="all">전체선택 (⌘/Ctrl+A)</button>
-<button id="none">해제</button><button id="save">체크 목록</button><div>체크칸을 끌거나, 행을 좌우로 밀어 선택/해제</div></div>
-<textarea id="list" hidden readonly></textarea><div id="out"></div></div>
+
+<div id="result" hidden>
+  <div class="bar">
+    <button id="back" type="button">← 뒤로</button>
+    <button id="all" type="button">전체선택</button>
+    <button id="none" type="button">해제</button>
+    <button id="done" type="button">선택완료(복사·저장)</button>
+    <div id="selCount" style="font-size:13px;opacity:.8;margin-top:4px">선택 0개 · 체크박스 또는 좌우 스와이프로 선택</div>
+  </div>
+  <textarea id="list" hidden readonly></textarea>
+  <div id="out"></div>
+</div>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
-const CATS={'사진':'jpg jpeg png gif webp heic heif','음악':'mp3 m4a wav flac aac','동영상':'mp4 mov m4v webm',
- '문서':'pdf doc docx xls xlsx ppt pptx hwp hwpx txt','압축':'zip rar 7z egg alz','APK':'apk'};
-let type='사진',pool=[],stop=false,urls=[];
-const ext=f=>f.name.split('.').pop().toLowerCase();
-const system=f=>(f.webkitRelativePath||'').split('/').slice(0,-1).some(d=>d[0]==='.'||d==='System'||d==='Library');
-const kindOf=f=>Object.keys(CATS).find(c=>CATS[c].split(' ').includes(ext(f)));
-let everything=false;
-function openPicker(all){everything=all===true;$('files').accept=everything?'':type==='사진'?'image/*':CATS[type].split(' ').map(e=>'.'+e).join(',');$('files').click()}
-function choose(n){type=n;pool=[];$('loaded').textContent='불러온 파일 없음';$('dirBtn').hidden=false;
-  [...$('cats').children].forEach(b=>b.className=b.textContent===n?'on':'')}
-Object.keys(CATS).forEach(c=>{const b=document.createElement('button');b.textContent=c;b.onclick=()=>{choose(c);openPicker()};$('cats').append(b)});
-choose(type);$('open').onclick=()=>openPicker(false);$('openAll').onclick=()=>openPicker(true);
+const CATS={
+  '사진':'jpg jpeg png gif webp heic heif avif',
+  '음악':'mp3 m4a wav flac aac ogg',
+  '동영상':'mp4 mov m4v webm',
+  '문서':'pdf doc docx xls xlsx ppt pptx hwp hwpx txt',
+  '압축':'zip rar 7z egg alz',
+  'APK':'apk'
+};
+let type='사진', pool=[], stop=false, urls=[], everything=false, listMode=false;
+const ext=f=>(f.name.includes('.')?f.name.split('.').pop().toLowerCase():'');
+const isHeic=f=>['heic','heif'].includes(ext(f))||/heic|heif/i.test(f.type||'');
+const isHiddenPath=f=>(f.webkitRelativePath||'').split('/').slice(0,-1).some(d=>d.startsWith('.')||d==='System'||d==='Library');
+const kindOf=f=>{
+  const e=ext(f);
+  if(e)return Object.keys(CATS).find(c=>CATS[c].split(' ').includes(e))||null;
+  if(f.type?.startsWith('image/'))return '사진';
+  if(f.type?.startsWith('video/'))return '동영상';
+  if(f.type?.startsWith('audio/'))return '음악';
+  return null;
+};
+function openPicker(all){
+  everything=all===true;
+  const inp=$('files');
+  inp.accept=everything?'':type==='사진'?'image/*':CATS[type].split(' ').map(e=>'.'+e).join(',');
+  inp.value='';
+  inp.click();
+}
+function choose(n){
+  type=n; pool=[]; $('loaded').textContent='불러온 파일 없음';
+  [...$('cats').children].forEach(b=>b.className=b.textContent===n?'on':'');
+}
+Object.keys(CATS).forEach(c=>{
+  const b=document.createElement('button');b.type='button';b.textContent=c;
+  b.onclick=()=>choose(c);
+  $('cats').append(b);
+});
+choose(type);
+$('open').onclick=()=>openPicker(false);
+$('openAll').onclick=()=>openPicker(true);
 const key=f=>[f.webkitRelativePath||f.name,f.size,f.lastModified].join('|');
-function show(msg=''){const mb=pool.reduce((s,f)=>s+f.size,0)/1048576;
+function show(msg=''){
+  const mb=pool.reduce((s,f)=>s+f.size,0)/1048576;
   $('loaded').textContent=`${pool.length}개 · ${mb.toFixed(1)}MB ${msg}`;
-  $('store').textContent=`📱 추가한 파일 ${pool.length}개 · ${(mb/1024).toFixed(2)}GB`;preview()}
+  $('store').textContent=`📱 추가한 파일 ${pool.length}개 · ${(mb/1024).toFixed(2)}GB`;
+  preview();
+}
 function addFiles(e,all){
-  const list=[...e.target.files];
+  const list=[...(e.target?.files||[])];
+  if(!list.length)return;
   const have=new Set(pool.map(key));
-  const add=list.filter(f=>!system(f)&&(all?kindOf(f):kindOf(f)===type)&&!have.has(key(f)));
-  pool=pool.concat(add);e.target.value='';const got=[...list];
-  const deep=got.filter(f=>(f.webkitRelativePath||'').split('/').length>2).length;
-  show(`(전달받은 파일 ${got.length}개, 그중 하위폴더 ${deep}개 → ${add.length}개 추가)`)}
+  const add=list.filter(f=>!isHiddenPath(f)&&(all?Boolean(kindOf(f)):kindOf(f)===type)&&!have.has(key(f)));
+  pool=pool.concat(add);
+  e.target.value='';
+  const deep=list.filter(f=>(f.webkitRelativePath||'').split('/').length>2).length;
+  show(`(전달 ${list.length}개, 하위폴더 ${deep}개 → ${add.length}개 추가)`);
+}
 $('files').onchange=e=>addFiles(e,everything);
 $('dir').onchange=e=>addFiles(e,false);
-// 압축파일 안의 모든 하위폴더를 읽음
+$('dirAll').onchange=e=>addFiles(e,true);
 $('zip').onchange=async e=>{
   const z=e.target.files[0];e.target.value='';if(!z)return;
-  if(!window.JSZip)return show('(압축 해제 도구를 불러오지 못했습니다)');
-  if(z.size>500e6)return show('(ZIP은 500MB 이하로 나눠 주세요)');
+  if(!window.JSZip)return show('(JSZip 로드 실패)');
+  if(z.size>500e6)return show('(ZIP은 500MB 이하로 분할해 주세요)');
   try{
     const out=[];
-    for(const x of Object.values((await JSZip.loadAsync(z)).files)){
+    const zip=await JSZip.loadAsync(z);
+    for(const x of Object.values(zip.files)){
       if(x.dir||x.name.startsWith('__MACOSX'))continue;
-      const name=x.name.split('/').pop(),kind={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',mp3:'audio/mpeg',m4a:'audio/mp4',mp4:'video/mp4',mov:'video/quicktime'}[name.split('.').pop().toLowerCase()]||'';
-      const f=new File([await x.async('blob')],name,{type:kind,lastModified:x.date.getTime()});
-      Object.defineProperty(f,'webkitRelativePath',{value:z.name.replace(/\.zip$/i,'')+'/'+x.name});out.push(f);
+      const f=new File([await x.async('blob')],x.name.split('/').pop(),{lastModified:x.date.getTime()});
+      Object.defineProperty(f,'webkitRelativePath',{value:z.name.replace(/\.zip$/i,'')+'/'+x.name});
+      out.push(f);
       $('loaded').textContent=`압축 푸는 중 ${out.length}`;
     }
     addFiles({target:{files:out,value:''}},true);
-  }catch(err){show('(ZIP을 읽지 못했습니다)')}
-};$('dirAll').onchange=e=>addFiles(e,true);
-$('clear').onclick=()=>{pool=[];show()};
-async function sha(f){if(f.size>300e6)return null;
-  return [...new Uint8Array(await crypto.subtle.digest('SHA-256',await f.arrayBuffer()))].join()}
-const T=[...Array(8)].map((_,u)=>[...Array(32)].map((_,x)=>Math.cos((2*x+1)*u*Math.PI/64)));
-async function image(i){
-  const b=await createImageBitmap(i.f);i.dim=`${b.width}×${b.height}`;
-  const c=document.createElement('canvas');c.width=c.height=32;const x=c.getContext('2d');x.drawImage(b,0,0,32,32);b.close();
-  const p=x.getImageData(0,0,32,32).data;
-  const d=[...Array(64)].map((_,k)=>{let s=0;for(let n=0;n<1024;n++)s+=(.299*p[n*4]+.587*p[n*4+1]+.114*p[n*4+2])*T[k%8][n%32]*T[k>>3][n>>5];return s});
-  const med=d.slice(1).sort((a,b)=>a-b)[31];i.h=d.slice(1).map(v=>v>med);
+  }catch{show('(ZIP을 읽지 못했습니다)')}
+};
+$('clear').onclick=()=>{pool=[];urls.forEach(URL.revokeObjectURL);urls=[];show()};
+
+async function shaHex(f){
+  if(!window.crypto?.subtle||f.size>250e6)return null;
+  const buf=await crypto.subtle.digest('SHA-256',await f.arrayBuffer());
+  return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('');
 }
-const duration=f=>new Promise(done=>{const m=document.createElement(CATS['동영상'].includes(ext(f))?'video':'audio'),u=URL.createObjectURL(f);
-  const end=v=>{URL.revokeObjectURL(u);done(v||0)};m.preload='metadata';m.onloadedmetadata=()=>end(m.duration);m.onerror=()=>end(0);setTimeout(end,3000);m.src=u});
+const T=[...Array(8)].map((_,u)=>[...Array(32)].map((_,x)=>Math.cos((2*x+1)*u*Math.PI/64)));
+const hashCanvas=document.createElement('canvas');
+hashCanvas.width=hashCanvas.height=32;
+const hashCtx=hashCanvas.getContext('2d',{willReadFrequently:true});
+
+async function imageHash(item){
+  // Safari 메모리 절약: 썸네일 크기로 디코딩 시도, 실패 시 HEIC fallback
+  let b=null;
+  try{
+    b=await createImageBitmap(item.f,{resizeWidth:256,resizeQuality:'low'});
+  }catch{
+    b=await createImageBitmap(item.f);
+  }
+  item.w=b.width; item.hPx=b.height; item.dim=`${b.width}×${b.height}`;
+  hashCtx.clearRect(0,0,32,32);
+  hashCtx.drawImage(b,0,0,32,32);
+  b.close?.();
+  const p=hashCtx.getImageData(0,0,32,32).data;
+  const d=[...Array(64)].map((_,k)=>{
+    let s=0;
+    for(let n=0;n<1024;n++)s+=(.299*p[n*4]+.587*p[n*4+1]+.114*p[n*4+2])*T[k%8][n%32]*T[k>>3][n>>5];
+    return s;
+  });
+  const bits=d.slice(1);
+  const med=[...bits].sort((a,b)=>a-b)[Math.floor(bits.length/2)];
+  item.hash=bits.map(v=>v>med);
+}
+
+const duration=f=>new Promise(done=>{
+  const tag=CATS['동영상'].split(' ').includes(ext(f))?'video':'audio';
+  const m=document.createElement(tag), u=URL.createObjectURL(f);
+  const end=v=>{URL.revokeObjectURL(u);done(v||0)};
+  m.preload='metadata'; m.onloadedmetadata=()=>end(m.duration); m.onerror=()=>end(0);
+  setTimeout(()=>end(0),3000); m.src=u;
+});
 const clean=n=>n.toLowerCase().replace(/\.\w+$/,'').replace(/\(\d+\)|복사본|copy|[\s_-]/g,'');
-const quality=i=>i.dur?Math.round(i.f.size*8/i.dur/32000):0;
-function score(a,b){
-  if(a.sha&&a.sha===b.sha)return 100;
-  if(a.h&&b.h)return Math.min(99,Math.max(0,100-Math.floor(a.h.filter((v,n)=>v!==b.h[n]).length*100/32)));
+
+function quality(item){
+  if(item.w&&item.hPx)return item.w*item.hPx;
+  if(item.dur)return item.f.size/item.dur;
+  return item.f.size;
+}
+
+function score(a,b,mode,useFallback){
+  if(mode==='name_size'){
+    return (clean(a.f.name)&&clean(a.f.name)===clean(b.f.name)&&a.f.size===b.f.size)?100:0;
+  }
+  if(mode==='size_only'){
+    return (a.f.size>0&&a.f.size===b.f.size)?100:0;
+  }
+  if(a.sha&&b.sha&&a.sha===b.sha)return 100;
+  if(a.hash&&b.hash){
+    let diff=0;
+    for(let n=0;n<a.hash.length;n++)if(a.hash[n]!==b.hash[n])diff++;
+    return Math.min(99,Math.max(0,100-Math.round(diff*100/a.hash.length)));
+  }
+  // HEIC 등 디코딩 실패 Fallback 판별
+  if(useFallback&&(a.decodeErr||b.decodeErr||isHeic(a.f)||isHeic(b.f))){
+    if(a.f.size>0&&a.f.size===b.f.size){
+      if(clean(a.f.name)&&clean(a.f.name)===clean(b.f.name))return 98;
+      return 90;
+    }
+  }
   if(kindOf(a.f)==='음악'&&kindOf(b.f)==='음악'&&a.dur&&b.dur&&clean(a.f.name)&&clean(a.f.name)===clean(b.f.name)&&Math.abs(a.dur-b.dur)<=3)return 95;
   return 0;
 }
-function row(i,s){
+
+function updateSelCount(){
+  const checked=[...document.querySelectorAll('#out input[type=checkbox]')].filter(c=>c.checked).length;
+  $('selCount').textContent=`선택 ${checked}개 · 체크박스 또는 좌우 스와이프로 선택`;
+}
+
+function row(item,s,showPreview){
   const r=document.createElement('div');r.className='row';
-  const c=document.createElement('input');c.type='checkbox';c.checked=typeof s==='number';c.f=i.f;
+  const c=document.createElement('input');c.type='checkbox';
+  c.checked=typeof s==='number';
+  c.f=item.f;
+  c.onchange=updateSelCount;
   const t=document.createElement('div');t.className='info';
-  const sec=Math.round(i.dur||0);
-  t.textContent=[`${typeof s==='number'?'유사도 '+s+'%':s}`,i.f.name,
-    `위치: ${i.f.webkitRelativePath||'브라우저가 제공하지 않음'}`,`용량: ${(i.f.size/1048576).toFixed(2)}MB`,
-    `수정일: ${new Date(i.f.lastModified).toLocaleString('ko-KR')}`,
-    sec?`재생: ${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')} · 평균 ${Math.round(i.f.size*8/i.dur/1000)}kbps`:'',
-    i.dim?`해상도: ${i.dim}`:''].filter(Boolean).join('\n');
+  const sec=Math.round(item.dur||0);
+  t.textContent=[
+    typeof s==='number'?`유사도 ${s}%`:s,
+    item.f.name,
+    `위치: ${item.f.webkitRelativePath||'사진첩/직접 선택'}`,
+    `용량: ${(item.f.size/1048576).toFixed(2)}MB`,
+    `수정일: ${new Date(item.f.lastModified).toLocaleString('ko-KR')}`,
+    sec?`재생: ${Math.floor(sec/60)}:${String(sec%60).padStart(2,'0')}`:'',
+    item.dim?`해상도: ${item.dim}`:'',
+    item.decodeErr?'디코딩 실패 → Fallback 판별 적용됨':''
+  ].filter(Boolean).join('\n');
   r.append(c,t);
-  const kind={'사진':'img','음악':'audio','동영상':'video'}[kindOf(i.f)];
-  if(kind){const p=document.createElement('div');p.className='pv';const m=document.createElement(kind);
-    const u=URL.createObjectURL(i.f);urls.push(u);
-    if(kind==='img')m.loading='lazy';else{m.controls=true;m.preload='metadata';m.playsInline=true}
-    m.src=kind==='video'?u+'#t=0.5':u;p.append(m);r.append(p)}
+  const kind={'사진':'img','음악':'audio','동영상':'video'}[kindOf(item.f)];
+  if(kind&&showPreview){
+    const p=document.createElement('div');p.className='pv';
+    if(item.decodeErr&&kind==='img'){
+      const ph=document.createElement('div');ph.className='ph';
+      ph.textContent=`HEIC/미지원 형식\n${(item.f.size/1048576).toFixed(2)}MB`;
+      p.append(ph);
+    }else{
+      const m=document.createElement(kind);
+      const u=URL.createObjectURL(item.f);urls.push(u);
+      if(kind==='img'){
+        m.loading='lazy';
+        m.onerror=()=>{m.remove();const ph=document.createElement('div');ph.className='ph';ph.textContent='미리보기 불가\n(HEIC 등)';p.append(ph);};
+      }else{
+        m.controls=true;m.preload='metadata';m.playsInline=true;
+      }
+      m.src=kind==='video'?u+'#t=0.5':u;
+      p.append(m);
+    }
+    r.append(p);
+  }
   return r;
 }
-let listMode=false;
-async function run(min,source=pool,order="name"){
-  listMode=!min;
-  stop=false;$('run').disabled=true;$('out').textContent='';$('list').hidden=true;urls.forEach(URL.revokeObjectURL);urls=[];
+
+async function run(min,source=pool,order='name'){
+  const mode=$('mode').value;
+  const useFallback=$('heicFallback').checked;
+  const batchMode=$('batchMode').checked;
+  listMode=!min; stop=false; $('run').disabled=true;
+  $('out').textContent=''; $('list').hidden=true;
+  urls.forEach(URL.revokeObjectURL); urls=[];
   const sizes={};source.forEach(f=>sizes[f.size]=(sizes[f.size]||0)+1);
-  const items=[];$('live').textContent='';
-  for(const f of source){
-    if(stop)break;const i={f};
-    try{if(['음악','동영상'].includes(kindOf(f)))i.dur=await duration(f);
-      if(min&&sizes[f.size]>1&&f.size)i.sha=await sha(f);
-      if(kindOf(f)==='사진')await image(i)}catch(e){}
-    const hit=min&&items.find(x=>score(x,i)>=min);
-    if(hit){const d=document.createElement('div');d.className='g';d.style.padding='8px 12px';d.textContent=`${i.f.name} ↔ ${hit.f.name} (${score(hit,i)}%)`;$('live').prepend(d)}
-    items.push(i);$('status').textContent=`분석 ${items.length}/${source.length}`;await new Promise(r=>setTimeout(r));
+  const items=[]; $('live').textContent='';
+  const CHUNK=batchMode?15:100;
+
+  for(let idx=0;idx<source.length;idx++){
+    if(stop)break;
+    const f=source[idx];
+    const item={f};
+    try{
+      const k=kindOf(f);
+      if(mode==='sim'){
+        if(k==='음악'||k==='동영상')item.dur=await duration(f);
+        if(min&&sizes[f.size]>1&&f.size>0)item.sha=await shaHex(f);
+        if(k==='사진')await imageHash(item);
+      }
+    }catch{item.decodeErr=true;}
+    if(min){
+      const hit=items.find(x=>score(x,item,mode,useFallback)>=min);
+      if(hit&&$('live').children.length<20){
+        const d=document.createElement('div');d.className='g';d.style.padding='8px 12px';
+        d.textContent=`${item.f.name} ↔ ${hit.f.name} (${score(hit,item,mode,useFallback)}%)`;
+        $('live').prepend(d);
+      }
+    }
+    items.push(item);
+    $('status').textContent=`분석 ${items.length}/${source.length}${batchMode?' (배치 모드)':''}`;
+    if(idx%CHUNK===0)await new Promise(r=>setTimeout(r,batchMode?16:0));
   }
-  let left=items.sort((a,b)=>!min?(order==="size"?b.f.size-a.f.size:order==="date"?b.f.lastModified-a.f.lastModified:a.f.name.localeCompare(b.f.name)):quality(b)-quality(a)||Math.floor(a.dur||0)-Math.floor(b.dur||0)||b.f.size-a.f.size),n=0;
+
+  let left=items.sort((a,b)=>!min
+    ?(order==='size'?b.f.size-a.f.size:order==='date'?b.f.lastModified-a.f.lastModified:a.f.name.localeCompare(b.f.name))
+    :(quality(b)-quality(a)||b.f.size-a.f.size));
+
+  const frag=document.createDocumentFragment();
+  let n=0;
+  // 대용량 메모리 절약: 전체 목록이 150개를 초과하면 미리보기 자동 조절
+  const showPreview=!(batchMode&&!min&&source.length>150);
+
   while(left.length){
     const keep=left.shift();
-    const same=min?left.map(i=>[i,score(keep,i)]).filter(x=>x[1]>=min):[];
-    if(min&&!same.length)continue;
-    left=left.filter(i=>!same.some(x=>x[0]===i));n++;
+    const matches=min?left.map(x=>[x,score(keep,x,mode,useFallback)]).filter(([,sc])=>sc>=min):[];
+    if(min&&!matches.length)continue;
+    const matchSet=new Set(matches.map(([x])=>x));
+    left=left.filter(x=>!matchSet.has(x));
+    n++;
     const g=document.createElement('div');g.className='g';
-    g.append(row(keep,min?'원본 추천':'파일'),...same.map(x=>row(x[0],x[1])));$('out').append(g);
+    g.append(row(keep,min?'원본 추천':'파일',showPreview),...matches.map(([x,sc])=>row(x,sc,showPreview)));
+    frag.append(g);
   }
-  $('status').textContent=(stop?'중지됨 · ':'')+(min?`${n}개 그룹`:`전체 ${n}개`);
-  $('run').disabled=false;$('live').textContent='';$('result').hidden=!n;
+  $('out').append(frag);
+  $('status').textContent=(stop?'중지됨 · ':'')+(min?`${n}개 그룹`:`전체 ${n}개`)+(!showPreview?' (메모리 절약을 위해 미리보기 생략)':'');
+  $('run').disabled=false; $('live').textContent=''; $('result').hidden=!n;
+  updateSelCount();
 }
-$('run').onclick=()=>{const v=$('min').value;
+
+$('run').onclick=()=>{
+  const v=$('min').value.trim();
+  const mode=$('mode').value;
   if(!pool.length)return $('status').textContent='먼저 파일을 불러오세요';
+  if(mode!=='sim')return run(100);
   if(v==='')return $('ask').showModal();
-  if(!(v>=1&&v<=100))return $('status').textContent='유사도는 1~100';
-  if(!window.crypto?.subtle)return $('status').textContent='https 주소에서 열어야 합니다';
-  run(Number(v))};
-$('ok').onclick=()=>{$('ask').close();run(0)};$('cancel').onclick=()=>$('ask').close();$('stop').onclick=()=>stop=true;
-const boxes=()=>[...document.querySelectorAll('#out input')];
-const all=on=>{boxes().forEach(c=>c.checked=on&&(listMode||c.parentNode!==c.closest('.g').firstChild))};
-$('all').onclick=()=>all(true);$('none').onclick=()=>all(false);
-addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.code==='KeyA'&&!$('result').hidden){e.preventDefault();all(true)}});
-$('back').onclick=()=>{document.querySelectorAll('#out video,#out audio').forEach(m=>m.pause());$('result').hidden=true};
-$('save').onclick=()=>{const l=$('list');l.value=boxes().filter(c=>c.checked).map(c=>c.f.webkitRelativePath||c.f.name).join('\n');l.hidden=false;l.select()};
-// 체크칸 끌기
-let paint=null,start=null;
-$('out').addEventListener('pointerdown',e=>{
-  if(e.target.type==='checkbox'){e.preventDefault();paint=!e.target.checked;e.target.releasePointerCapture?.(e.pointerId)}
-  else if(!e.target.closest('.pv'))start=[e.clientX,e.clientY,e.target.closest('.row')]});
-addEventListener('pointermove',e=>{if(paint===null)return;const el=document.elementFromPoint(e.clientX,e.clientY);if(el?.type==='checkbox')el.checked=paint});
-$('out').addEventListener('click',e=>{if(e.target.type==='checkbox'&&e.detail)e.preventDefault()});
-addEventListener('pointerup',e=>{
-  if(paint!==null){const el=document.elementFromPoint(e.clientX,e.clientY),v=paint;if(el?.type==='checkbox')setTimeout(()=>el.checked=v)}
-  else if(start?.[2]){const dx=e.clientX-start[0];if(Math.abs(dx)>60&&Math.abs(dx)>2*Math.abs(e.clientY-start[1]))start[2].querySelector('input').checked=dx>0}
-  paint=start=null});
-addEventListener('pointercancel',()=>paint=start=null);
-// 터치패드 두 손가락 좌우 밀기
-$('out').addEventListener('wheel',e=>{const r=e.target.closest('.row');
-  if(r&&Math.abs(e.deltaX)>20&&Math.abs(e.deltaX)>Math.abs(e.deltaY)){e.preventDefault();r.querySelector('input').checked=e.deltaX<0}},{passive:false});
-const NAMES=['중복 파일','파일 관리자','앱 정리','검색'],ICONS=['🗂','📁','📱','🔍'];let tab=0;
-function go(n){tab=(n+4)%4;$('title').textContent=NAMES[tab];$('sub').textContent=['필요 없는 파일을 깔끔하게','기기내 전체 파일 검색','안 쓰는 앱 정리 방법','파일 이름 검색'][tab];$('status').textContent='';
+  const num=Number(v);
+  if(!(num>=1&&num<=100))return $('status').textContent='유사도는 1~100 사이로 입력하세요';
+  run(num);
+};
+$('ok').onclick=()=>{$('ask').close();run(0)};
+$('cancel').onclick=()=>$('ask').close();
+$('stop').onclick=()=>stop=true;
+
+const boxes=()=>[...document.querySelectorAll('#out input[type=checkbox]')];
+const setAll=on=>{
+  boxes().forEach(c=>{
+    const isFirstInGroup=c.closest('.row')===c.closest('.g')?.firstElementChild;
+    c.checked=on&&(listMode||!isFirstInGroup);
+  });
+  updateSelCount();
+};
+$('all').onclick=()=>setAll(true);
+$('none').onclick=()=>setAll(false);
+$('back').onclick=()=>{
+  document.querySelectorAll('#out video,#out audio').forEach(m=>m.pause());
+  $('result').hidden=true;
+};
+$('done').onclick=async()=>{
+  const names=boxes().filter(c=>c.checked).map(c=>c.f.webkitRelativePath||c.f.name);
+  const text=names.join('\n');
+  const ta=$('list');
+  ta.value=text||'선택된 항목이 없습니다.';
+  ta.hidden=false;
+  try{await navigator.clipboard?.writeText(text);}catch{}
+  if(names.length){
+    const blob=new Blob([text],{type:'text/plain;charset=utf-8'});
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download='중복파일_정리목록.txt';
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1500);
+  }
+  $('selCount').textContent=`선택 ${names.length}개 · 목록 복사/TXT 저장 완료(실제 삭제는 파일 앱에서 진행)`;
+};
+
+let swipeStart=null;
+$('out').addEventListener('touchstart',e=>{
+  if(e.target.type==='checkbox'||e.target.closest('.pv'))return;
+  const rowEl=e.target.closest('.row');
+  if(!rowEl)return;
+  swipeStart={x:e.touches[0].clientX,y:e.touches[0].clientY,rowEl};
+},{passive:true});
+$('out').addEventListener('touchend',e=>{
+  if(!swipeStart)return;
+  const t=e.changedTouches[0];
+  const dx=t.clientX-swipeStart.x, dy=t.clientY-swipeStart.y;
+  if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)){
+    const cb=swipeStart.rowEl.querySelector('input[type=checkbox]');
+    if(cb){cb.checked=dx>0;updateSelCount();}
+  }
+  swipeStart=null;
+});
+
+const NAMES=['중복 파일','파일 관리자','앱 정리','검색'], ICONS=['🗂','📁','📱','🔍'];
+let tab=0;
+function go(n){
+  tab=(n+4)%4;
+  $('title').textContent=NAMES[tab];
+  $('sub').textContent=['필요 없는 파일을 깔끔하게','기기 내 파일 목록 정렬','앱 정리 안내','파일 이름 검색'][tab];
+  $('status').textContent='';
   document.querySelectorAll('[data-t]').forEach(e=>e.hidden=!e.dataset.t.includes(tab));
-  [...$('nav').children].forEach((b,i)=>b.className=i===tab?'on':'')}
-NAMES.forEach((name,n)=>{const b=document.createElement('button');b.textContent=ICONS[n]+' '+name;b.onclick=()=>go(n);$('nav').append(b)});go(0);show();
+  [...$('nav').children].forEach((b,i)=>b.className=i===tab?'on':'');
+}
+NAMES.forEach((name,n)=>{
+  const b=document.createElement('button');b.type='button';b.textContent=ICONS[n]+' '+name;
+  b.onclick=()=>go(n);$('nav').append(b);
+});
+go(0); show();
 const need=list=>list.length?true:($('status').textContent='파일이 없습니다. 먼저 불러오세요',false);
 $('show').onclick=()=>need(pool)&&run(0,pool,$('sort').value);
-$('find').onclick=()=>{const q=$('word').value.toLowerCase(),l=pool.filter(f=>f.name.toLowerCase().includes(q));need(l)&&run(0,l)};
+$('find').onclick=()=>{const q=$('word').value.toLowerCase();const l=pool.filter(f=>f.name.toLowerCase().includes(q));need(l)&&run(0,l)};
 function preview(){
-  const q=$('word').value.trim().toLowerCase(),l=q?pool.filter(f=>f.name.toLowerCase().includes(q)):[];
+  const q=$('word').value.trim().toLowerCase();
+  const l=q?pool.filter(f=>f.name.toLowerCase().includes(q)):[];
   $('hits').textContent='';
-  if(q){const n=document.createElement('p');n.textContent=pool.length?`${l.length}개 일치`:'먼저 파일을 불러오세요';$('hits').append(n)}
-  l.slice(0,100).forEach(f=>{const d=document.createElement('div');d.className='g';d.style.padding='10px 14px';
-    d.textContent=`${f.name} · ${(f.size/1048576).toFixed(2)}MB`;$('hits').append(d)});
+  if(q){const p=document.createElement('p');p.textContent=pool.length?`${l.length}개 일치`:'먼저 파일을 불러오세요';$('hits').append(p);}
+  l.slice(0,100).forEach(f=>{
+    const d=document.createElement('div');d.className='g';d.style.padding='10px 14px';
+    d.textContent=`${f.name} · ${(f.size/1048576).toFixed(2)}MB`;$('hits').append(d);
+  });
 }
 $('word').oninput=preview;
-$('word').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('find').click();e.target.blur()}};
-// 좌우 스와이프로 탭 이동, 결과 화면에서는 왼쪽 가장자리에서 밀면 뒤로
-let acc=0,last=0,from=null;
-addEventListener('wheel',e=>{if(!$('result').hidden||Math.abs(e.deltaX)<=Math.abs(e.deltaY))return;
-  e.preventDefault();const now=Date.now(),idle=now-last;last=now;
-  if(idle>250)acc=0;if(acc===null)return;acc+=e.deltaX;
-  if(Math.abs(acc)>80){go(tab+(acc>0?1:-1));acc=null}},{passive:false});
-addEventListener('touchstart',e=>from=[e.touches[0].clientX,e.touches[0].clientY]);
-addEventListener('touchend',e=>{if(!from)return;const dx=e.changedTouches[0].clientX-from[0],dy=e.changedTouches[0].clientY-from[1];
-  if(Math.abs(dx)>80&&Math.abs(dx)>2*Math.abs(dy)){if($('result').hidden)go(tab+(dx<0?1:-1));else if(from[0]<40&&dx>0)$('back').click()}from=null});
+$('word').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('find').click();e.target.blur();}};
 </script></body></html>
