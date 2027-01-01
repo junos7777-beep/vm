@@ -2,21 +2,46 @@
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>중복 찾기</title>
 <style>:root{color-scheme:dark}body{background:#121212;color:#eee;font:16px system-ui;max-width:700px;margin:auto;padding:16px}
 input,button{font:inherit;padding:8px;margin:4px 0}.g{border-top:1px solid #888;padding:8px 0}
+.btn{display:inline-block;padding:10px;border:1px solid #888;border-radius:8px;margin:4px}
+button.on{background:#ffd54f;color:#000;font-weight:bold}
+#result{position:fixed;inset:0;overflow:auto;background:#121212;padding:0 16px 40px}#result[hidden]{display:none}
+.bar{position:sticky;top:0;background:#121212;padding:8px 0}
+video{width:220px;max-width:100%;display:block}audio{display:block}
 img{width:64px;height:64px;object-fit:cover;vertical-align:middle;margin-right:8px}</style></head><body>
 <h2>중복 파일 찾기</h2>
-<p>파일 앱에서 고른 파일만 검사합니다. 원본 삭제는 직접 하셔야 합니다.</p>
-<p>항목 <select id="type"><option value="image/*">사진</option><option value="audio/*">음악</option>
-<option value="video/*">동영상</option><option value=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.hwp,.hwpx,.txt">문서</option>
-<option value=".zip,.rar,.7z,.egg,.alz">압축</option><option value=".apk">APK</option></select></p>
-<input type="file" id="files" multiple>
+<p>웹은 기기 자동 검색과 원본 삭제를 할 수 없습니다. 폴더를 고르면 안의 파일을 한 번에 불러옵니다.</p>
+<div id="cats"></div>
+<p><label class="btn">📁 폴더 통째로 불러오기<input type="file" id="dir" webkitdirectory hidden></label>
+<label class="btn">파일 골라 담기<input type="file" id="files" multiple hidden></label></p>
+<p id="loaded">불러온 파일 없음</p><div id="protect"></div>
 <p><input id="min" type="number" min="1" max="100" placeholder="유사도 %"></p>
-<button id="run">검사</button> <button id="stop" disabled>중지</button> <button id="save" disabled>삭제 후보 목록 저장</button>
-<p id="status"></p><div id="out"></div>
+<button id="run">검사</button> <button id="stop" disabled>중지</button> <p id="status"></p>
+<div id="result" hidden><div class="bar"><button id="back">← 뒤로</button> <button id="all">중복 전체선택</button>
+<button id="none">선택 해제</button> <button id="save">체크 목록 저장</button></div><div id="out"></div></div>
 <script>
 const $=id=>document.getElementById(id);
 let stop=false, urls=[];
-$('type').onchange=()=>{$('files').accept=$('type').value;$('files').value=''};
-$('files').accept='image/*';
+const CATS={'사진':'jpg jpeg png gif webp heic heif','음악':'mp3 m4a wav flac aac','동영상':'mp4 mov m4v webm',
+ '문서':'pdf doc docx xls xlsx ppt pptx hwp hwpx txt','압축':'zip rar 7z egg alz','APK':'apk'};
+const picked=new Set(['음악']), safe=new Set();let pool=[];
+const path=f=>f.webkitRelativePath||f.name;
+const folder=f=>path(f).split('/').slice(0,-1).join('/');
+function toggle(box,text,set,key){
+  const b=document.createElement('button');b.textContent=text;b.className=set.has(key)?'on':'';
+  b.onclick=()=>{set.has(key)?set.delete(key):set.add(key);b.className=set.has(key)?'on':''};box.append(b,' ');
+}
+Object.keys(CATS).forEach(c=>toggle($('cats'),c,picked,c));
+function load(e){
+  pool=[...e.target.files];safe.clear();$('protect').textContent='';
+  $('loaded').textContent=`${pool.length}개 불러옴`;
+  const dirs=[...new Set(pool.map(folder).filter(Boolean))];
+  if(dirs.length){$('protect').append('보호할 폴더 선택: ');dirs.forEach(d=>toggle($('protect'),'🔒 '+d,safe,d))}
+  e.target.value='';
+}
+$('dir').onchange=$('files').onchange=load;
+$('back').onclick=()=>{document.querySelectorAll('#out video,#out audio').forEach(m=>m.pause());$('result').hidden=true};
+const mark=on=>document.querySelectorAll('#out input').forEach(c=>c.checked=on&&c.dataset.dup==='1');
+$('all').onclick=()=>mark(true);$('none').onclick=()=>mark(false);
 $('stop').onclick=()=>stop=true;
 
 async function sha(f){
@@ -57,10 +82,11 @@ async function extra(i){
   });
 }
 $('run').onclick=async()=>{
-  const min=Number($('min').value), files=[...$('files').files];
-  if(!(min>=1&&min<=100)||!files.length){$('status').textContent='파일과 기준값(1~100)을 입력하세요';return}
+  const min=Number($('min').value), files=pool.filter(f=>f.size>0&&!safe.has(folder(f))
+    &&[...picked].some(c=>CATS[c].split(' ').includes(f.name.split('.').pop().toLowerCase())));
+  if(!(min>=1&&min<=100)||!files.length){$('status').textContent='검사할 항목의 파일을 불러오고 기준값(1~100)을 입력하세요';return}
   if(!crypto.subtle){$('status').textContent='https 주소에서 열어야 합니다';return}
-  stop=false;$('run').disabled=true;$('stop').disabled=false;$('save').disabled=true;
+  stop=false;$('run').disabled=true;$('stop').disabled=false;
   $('out').textContent='';urls.forEach(URL.revokeObjectURL);urls=[];
   const sizes={};files.forEach(f=>sizes[f.size]=(sizes[f.size]||0)+1);
   const items=[];
@@ -82,17 +108,22 @@ $('run').onclick=async()=>{
     const div=document.createElement('div');div.className='g';
     for(const [i,s] of [[keep,'원본 추천'],...same]){
       const row=document.createElement('label');row.style.display='block';
-      const c=document.createElement('input');c.type='checkbox';c.checked=s!=='원본 추천';
+      const c=document.createElement('input');c.type='checkbox';c.checked=s!=='원본 추천';c.dataset.dup=c.checked?'1':'0';
       row.append(c);drop.push([c,i.f]);
       if(i.h){const m=new Image();m.src=URL.createObjectURL(i.f);urls.push(m.src);row.append(m)}
       row.append(`${s==='원본 추천'?s:s+'%'} · ${i.f.name}`);
       const info=document.createElement('small');info.style.display='block';
       info.textContent=`용량 ${(i.f.size/1048576).toFixed(2)}MB · 수정 ${new Date(i.f.lastModified).toLocaleString('ko-KR')}${await extra(i)}`;
-      row.append(info);div.append(row)}
+      row.append(info);
+      const type=i.f.name.split('.').pop().toLowerCase();
+      const kind=CATS['동영상'].split(' ').includes(type)?'video':CATS['음악'].split(' ').includes(type)?'audio':'';
+      div.append(row);
+      if(kind){const m=document.createElement(kind);m.controls=true;m.preload='metadata';m.playsInline=true;
+        const u=URL.createObjectURL(i.f);urls.push(u);m.src=u+'#t=0.5';div.append(m)}}
     $('out').append(div);
   }
   $('status').textContent=(stop?'중지됨 · ':'')+`${groups}개 그룹, 후보 ${drop.filter(x=>x[0].checked).length}개`;
-  $('run').disabled=false;$('stop').disabled=true;$('save').disabled=!drop.length;
+  $('run').disabled=false;$('stop').disabled=true;$('result').hidden=!groups;
   $('save').onclick=()=>{
     const a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob([drop.filter(x=>x[0].checked).map(x=>x[1].name).join('\n')],{type:'text/plain'}));
