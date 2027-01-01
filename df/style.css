@@ -1,0 +1,21 @@
+:root{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#172033;--mute:#5b667d;--line:#cfd6e4;--blue:#2451d6;--red:#c2293f;--mark:#fde8eb}
+@media(prefers-color-scheme:dark){:root{--bg:#121722;--card:#1b2231;--ink:#e8ecf5;--mute:#9aa6bf;--line:#323c52;--blue:#7598ff;--red:#ff7486;--mark:#3b2029}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom)}
+header{padding:12px 0}h1{margin:0;font-size:26px}header p,small,#count{color:var(--mute);margin:0}
+main{display:grid;grid-template-columns:260px minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:700px){main{grid-template-columns:minmax(0,1fr)}}
+aside{display:grid;gap:10px;background:var(--card);padding:14px;border-radius:12px}
+aside>label:not(.btn){display:grid;gap:4px;font-size:14px}
+button,.btn,select,input{font:inherit;color:inherit;min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 12px}
+button,.btn{cursor:pointer;text-align:center}button:disabled{opacity:.4}
+.btn input{position:absolute;opacity:0;width:1px}.btn:focus-within{outline:2px solid var(--blue)}
+.primary{background:var(--blue);border-color:var(--blue);color:var(--card)}.danger{color:var(--red);border-color:var(--red)}
+progress{width:100%}#tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+#confirm{border:2px solid var(--red);border-radius:12px;padding:12px;margin-bottom:12px}
+.group{background:var(--card);border-radius:12px;margin-bottom:12px;overflow:hidden}
+.group h2{font-size:15px;margin:0;padding:10px 12px;border-bottom:1px solid var(--line)}
+.row{display:flex;gap:12px;align-items:center;padding:10px 12px;min-height:64px}
+.row.on{background:var(--mark)}.row input{width:24px;min-height:24px;flex:none}
+.row img{width:48px;height:48px;object-fit:cover;border-radius:6px;flex:none}
+.row div{min-width:0;overflow-wrap:anywhere}.row small{display:block}
