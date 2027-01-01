@@ -1,4 +1,5 @@
 (() => {
+  const isAndroid = /Android/i.test(navigator.userAgent);
   const state = {
     localScan: false,
     folders: [],
@@ -57,7 +58,7 @@
       ? [{ label: "샘플 데이터", demo: true }]
       : state.folders.map((folder) => ({ label: folder.label, id: folder.id }));
     if (!items.length) {
-      folderList.innerHTML = "<li>아직 폴더가 없습니다.</li>";
+      folderList.innerHTML = "<li>아직 고른 파일이 없습니다.</li>";
       return;
     }
     for (const item of items) {
@@ -239,6 +240,9 @@
     recommendKeepers("newest");
     applyAutoSelect("newest");
     setProgress(false);
+    if (window.matchMedia("(max-width: 640px)").matches) {
+      $("stats").scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   }
 
   async function hashBrowserFile(entry, full) {
@@ -369,6 +373,23 @@
   }
 
   async function loadDemoEntries() {
+    if (window.TWIN_DEMO) {
+      return window.TWIN_DEMO.map((item) => {
+        const binary = atob(item.base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        const blob = new Blob([bytes], { type: item.type || "application/octet-stream" });
+        const name = item.path.split("/").pop();
+        return {
+          path: item.path,
+          name,
+          size: blob.size,
+          mtimeMs: Date.now(),
+          ext: name.includes(".") ? `.${name.split(".").pop()}`.toLowerCase() : "",
+          blob,
+        };
+      });
+    }
     const manifest = await fetch("./demo-manifest.json").then((res) => res.json());
     const entries = [];
     for (const item of manifest) {
@@ -471,9 +492,28 @@
     return result;
   }
 
+  function addBrowserFiles(files, label) {
+    if (!files.length) return;
+    state.demo = false;
+    const id = `pick-${Date.now()}`;
+    state.folders.push({ id, kind: "browser", label });
+    for (const file of files) {
+      const relative = file.webkitRelativePath || file.name;
+      state.browserEntries.push({
+        folderId: id,
+        path: `${label}/${relative}`,
+        name: file.name,
+        size: file.size,
+        mtimeMs: file.lastModified,
+        blob: file,
+      });
+    }
+    renderFolders();
+  }
+
   async function pickFolder() {
     state.demo = false;
-    if (window.showDirectoryPicker) {
+    if (!isAndroid && window.showDirectoryPicker) {
       const handle = await window.showDirectoryPicker({ mode: "readwrite" }).catch(() => null);
       if (!handle) return;
       const id = `dir-${Date.now()}`;
@@ -485,30 +525,31 @@
       state.folders.push({ id, kind: "browser", label: handle.name });
       state.browserEntries.push(...entries);
       renderFolders();
-      return;
     }
-    $("dirInput").click();
   }
+
+  $("fileInput").addEventListener("change", (event) => {
+    const files = [...event.target.files];
+    addBrowserFiles(files, `선택한 파일 ${state.folders.length + 1}`);
+    event.target.value = "";
+  });
 
   $("dirInput").addEventListener("change", (event) => {
     const files = [...event.target.files];
-    if (!files.length) return;
-    state.demo = false;
-    const id = `dir-${Date.now()}`;
-    const rootName = files[0].webkitRelativePath.split("/")[0] || "선택한 폴더";
-    state.folders.push({ id, kind: "browser", label: rootName });
-    for (const file of files) {
-      state.browserEntries.push({
-        folderId: id,
-        path: file.webkitRelativePath || file.name,
-        name: file.name,
-        size: file.size,
-        mtimeMs: file.lastModified,
-        blob: file,
-      });
+    if (!files.length) {
+      alert("이 휴대폰에서는 폴더 선택이 제한될 수 있습니다. 파일 선택으로 사진과 문서를 골라 주세요.");
+      return;
     }
-    renderFolders();
+    const rootName = files[0].webkitRelativePath.split("/")[0] || "선택한 폴더";
+    addBrowserFiles(files, rootName);
     event.target.value = "";
+  });
+
+  $("pickFolderLabel").addEventListener("click", (event) => {
+    if (!isAndroid && window.showDirectoryPicker) {
+      event.preventDefault();
+      pickFolder().catch((error) => alert(error.message));
+    }
   });
 
   $("pathForm").addEventListener("submit", (event) => {
@@ -521,7 +562,6 @@
     renderFolders();
   });
 
-  $("pickFolderBtn").addEventListener("click", () => pickFolder().catch((error) => alert(error.message)));
   $("demoBtn").addEventListener("click", () => {
     state.demo = true;
     state.folders = [];
@@ -530,6 +570,7 @@
     renderFolders();
   });
   $("scanBtn").addEventListener("click", startScan);
+  $("scanBtnMobile").addEventListener("click", startScan);
   $("pauseBtn").addEventListener("click", async () => {
     if (!state.scanning) return;
     if (state.localScan && !state.demo) {
@@ -558,16 +599,24 @@
       }
     }
     const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = "twin-scan-duplicates.csv";
-    link.click();
+    downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), "twin-scan-duplicates.csv");
   });
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.rel = "noopener";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
 
   $("trashBtn").addEventListener("click", async () => {
     const dialog = $("confirmDialog");
-    $("confirmText").textContent = `${state.selected.size}개 파일을 휴지통으로 보냅니다. 묶음마다 파일 하나는 그대로 남습니다.`;
+    $("confirmText").textContent = `${state.selected.size}개 파일을 정리합니다. 묶음마다 파일 하나는 그대로 남습니다.`;
     const choice = await new Promise((resolve) => {
       dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true });
       dialog.showModal();
@@ -594,7 +643,17 @@
           }
         }
         if (!removed) {
-          alert("이 브라우저에서는 파일을 바로 지울 수 없습니다. 폴더 선택으로 권한을 허용하거나, 내려받은 프로그램에서 경로로 검사하세요.");
+          const list = $("manualList");
+          list.innerHTML = "";
+          for (const group of state.groups) {
+            for (const file of group.files) {
+              if (!state.selected.has(file.path)) continue;
+              const item = document.createElement("li");
+              item.textContent = file.path;
+              list.appendChild(item);
+            }
+          }
+          $("manualDialog").showModal();
           return;
         }
       }
@@ -636,15 +695,18 @@
     } catch {
       state.localScan = false;
     }
-    if (state.localScan) {
+    if (state.localScan && !isAndroid) {
       $("pathForm").hidden = false;
-      $("modeHint").textContent = "폴더를 고르거나 경로를 입력한 뒤 검사를 시작하세요.";
+      $("modeHint").textContent = "파일을 고르거나 경로를 입력한 뒤 검사를 시작하세요.";
+    } else if (isAndroid) {
+      $("modeHint").textContent = "안드로이드에서는 파일 선택을 누른 뒤 사진, 다운로드, 문서 폴더에서 파일을 고르세요. 파일은 휴대폰 안에서만 비교됩니다.";
     } else {
-      $("modeHint").textContent = "브라우저에서 폴더를 선택하면 파일이 이 컴퓨터 안에서만 비교됩니다.";
-      $("sourceLink").hidden = false;
+      $("modeHint").textContent = "파일이나 폴더를 선택하면 내용이 이 기기 안에서만 비교됩니다.";
     }
-    const zip = await fetch("./twin-scan-source.zip", { method: "HEAD" }).catch(() => null);
-    $("sourceLink").hidden = !(zip && zip.ok);
+    if ($("sourceLink")) {
+      const zip = await fetch("./twin-scan-source.zip", { method: "HEAD" }).catch(() => null);
+      $("sourceLink").hidden = !(zip && zip.ok);
+    }
   }
 
   boot();

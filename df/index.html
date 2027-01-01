@@ -2,7 +2,9 @@
 <html lang="ko">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1f6b4a" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <title>트윈스캔 — 중복 파일 찾기</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="styles.css" />
@@ -26,18 +28,24 @@
       <main class="layout">
         <aside class="panel setup">
           <section>
-            <h2>검사할 폴더</h2>
-            <p class="hint" id="modeHint">폴더를 추가한 뒤 검사를 시작하세요.</p>
+            <h2>검사할 파일</h2>
+            <p class="hint" id="modeHint">안드로이드에서는 파일 선택으로 사진과 문서를 고르면 됩니다.</p>
             <ul class="folder-list" id="folderList"></ul>
-            <div class="row">
-              <button type="button" class="primary" id="pickFolderBtn">폴더 선택</button>
+            <div class="pick-actions">
+              <label class="file-btn primary" id="pickFilesLabel">
+                파일 선택
+                <input id="fileInput" type="file" multiple />
+              </label>
+              <label class="file-btn" id="pickFolderLabel">
+                폴더 선택
+                <input id="dirInput" type="file" multiple webkitdirectory directory />
+              </label>
               <button type="button" id="demoBtn">샘플로 체험</button>
             </div>
             <form class="path-form" id="pathForm" hidden>
               <input id="pathInput" type="text" placeholder="예: /home/사용자/다운로드" />
               <button type="submit">경로 추가</button>
             </form>
-            <input id="dirInput" type="file" webkitdirectory multiple hidden />
           </section>
 
           <section>
@@ -96,15 +104,15 @@
               <button type="button" id="keepShortBtn">짧은 경로 남기기</button>
               <button type="button" id="clearSelBtn">선택 해제</button>
             </div>
-            <div class="row">
+            <div class="row wrap">
               <button type="button" id="exportBtn">CSV 내보내기</button>
-              <button type="button" class="danger" id="trashBtn" disabled>선택 파일 휴지통으로</button>
+              <button type="button" class="danger" id="trashBtn" disabled>선택 파일 정리</button>
             </div>
           </div>
 
           <div class="empty" id="emptyState">
             <h3>아직 검사 결과가 없습니다</h3>
-            <p>왼쪽에서 폴더를 고르거나 샘플 데이터로 동작을 확인해 보세요. 크기가 같은 파일만 먼저 추린 뒤, 앞뒤 내용과 SHA-256으로 완전히 같은 파일만 묶습니다.</p>
+            <p>파일을 고르거나 샘플 데이터로 동작을 확인해 보세요. 크기가 같은 파일만 먼저 추린 뒤, 앞뒤 내용과 SHA-256으로 완전히 같은 파일만 묶습니다.</p>
           </div>
           <div class="groups" id="groupList"></div>
         </section>
@@ -119,13 +127,28 @@
       </main>
     </div>
 
+    <div class="mobile-bar">
+      <button type="button" class="primary" id="scanBtnMobile">검사 시작</button>
+    </div>
+
     <dialog id="confirmDialog">
       <form method="dialog">
-        <h3>휴지통으로 보낼까요?</h3>
+        <h3>선택한 파일을 정리할까요?</h3>
         <p id="confirmText"></p>
         <div class="row end">
           <button value="cancel">돌아가기</button>
-          <button value="ok" class="danger">휴지통으로 보내기</button>
+          <button value="ok" class="danger">정리하기</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="manualDialog">
+      <form method="dialog">
+        <h3>직접 지울 파일</h3>
+        <p>이 휴대폰 브라우저에서는 파일을 바로 삭제할 수 없습니다. 아래 목록을 확인한 뒤 갤러리나 파일 앱에서 지우세요. 묶음마다 파일 하나는 남겨 두었습니다.</p>
+        <ol id="manualList"></ol>
+        <div class="row end">
+          <button value="ok" class="primary">확인</button>
         </div>
       </form>
     </dialog>

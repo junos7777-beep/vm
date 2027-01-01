@@ -100,12 +100,25 @@
 
   async function hashBlob(blob, onChunk) {
     const hasher = new Sha256();
-    const reader = blob.stream().getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      hasher.update(value);
-      if (onChunk) onChunk(value.length);
+    if (blob && typeof blob.stream === "function") {
+      try {
+        const reader = blob.stream().getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          hasher.update(value);
+          if (onChunk) onChunk(value.length);
+        }
+        return hasher.digest();
+      } catch {
+        // Android WebView 일부에서는 stream()이 실패하므로 조각 읽기로 이어갑니다.
+      }
+    }
+    const chunkSize = 1024 * 1024;
+    for (let offset = 0; offset < blob.size; offset += chunkSize) {
+      const buf = new Uint8Array(await blob.slice(offset, offset + chunkSize).arrayBuffer());
+      hasher.update(buf);
+      if (onChunk) onChunk(buf.length);
     }
     return hasher.digest();
   }

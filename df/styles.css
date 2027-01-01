@@ -44,21 +44,23 @@ button, input, select {
   color: inherit;
 }
 
-button, .linkish {
+button, .linkish, .file-btn {
   border: 1px solid var(--line);
   background: transparent;
   border-radius: 10px;
-  padding: 0.55rem 0.85rem;
+  padding: 0.7rem 0.9rem;
   cursor: pointer;
+  min-height: 44px;
 }
 
 button:disabled { opacity: 0.45; cursor: not-allowed; }
-button.primary {
+button.primary, .file-btn.primary {
   background: var(--accent);
   border-color: var(--accent);
   color: #f7f2e6;
 }
-[data-theme="dark"] button.primary { color: #17200f; }
+[data-theme="dark"] button.primary,
+[data-theme="dark"] .file-btn.primary { color: #17200f; }
 button.danger {
   background: var(--danger);
   border-color: var(--danger);
@@ -70,6 +72,23 @@ button.ghost, .linkish {
   align-items: center;
 }
 button.wide { width: 100%; }
+.pick-actions { display: grid; gap: 8px; }
+.file-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  text-align: center;
+}
+.file-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  font-size: 32px;
+}
+.mobile-bar { display: none; }
 
 .app { max-width: 1440px; margin: 0 auto; padding: 20px; }
 .topbar, .panel, .stats article, dialog {
@@ -87,6 +106,7 @@ button.wide { width: 100%; }
 }
 .brand { display: flex; gap: 12px; align-items: center; }
 .brand p, .hint, .empty p, #progressText { margin: 0; color: var(--muted); }
+.brand p { word-break: keep-all; }
 .brand strong { font-size: 1.25rem; letter-spacing: -0.03em; }
 .mark {
   width: 42px;
@@ -225,6 +245,8 @@ dialog {
   width: min(420px, calc(100% - 32px));
 }
 dialog::backdrop { background: rgba(20, 22, 16, 0.45); }
+#manualList { padding-left: 1.2rem; max-height: 40vh; overflow: auto; }
+#manualList li { margin: 6px 0; word-break: break-all; }
 
 @media (max-width: 1100px) {
   .layout { grid-template-columns: 1fr; }
@@ -232,9 +254,23 @@ dialog::backdrop { background: rgba(20, 22, 16, 0.45); }
 }
 
 @media (max-width: 640px) {
-  .app { padding: 12px; }
+  .app { padding: 12px 12px 88px; }
   .topbar, .toolbar { align-items: stretch; flex-direction: column; }
+  .top-actions, .row { width: 100%; }
+  .top-actions button, .top-actions .linkish, .toolbar button, .scan-actions button { width: 100%; }
   .file-row { grid-template-columns: auto 1fr; }
   .file-row > div:last-child { grid-column: 2; color: var(--muted); font-size: 0.82rem; }
   .stats { grid-template-columns: 1fr 1fr; }
+  .empty { padding: 28px 14px; }
+  .mobile-bar {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    border-top: 1px solid var(--line);
+  }
+  .mobile-bar button { width: 100%; }
 }
