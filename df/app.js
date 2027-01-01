@@ -1,131 +1,651 @@
-'use strict';
-const $=id=>document.getElementById(id);
-let files=[],roots=[],groups=[],source='',busy=false,stop=false,urls=[];
-const size=n=>{const u=['B','KB','MB','GB'];let i=0;while(n>=1024&&i<3){n/=1024;i++}return n.toFixed(i?1:0)+' '+u[i]};
-const say=t=>$('status').textContent=t;
-const key=f=>f.path+'|'+f.file.size+'|'+f.file.lastModified;
+(() => {
+  const state = {
+    localScan: false,
+    folders: [],
+    browserEntries: [],
+    demo: false,
+    groups: [],
+    selected: new Set(),
+    keepers: new Map(),
+    activePath: "",
+    scanning: false,
+    paused: false,
+    abort: null,
+    result: null,
+  };
 
-// 폴더 핸들 방식과 일반 선택 방식은 섞지 않음 (같은 파일이 중복으로 잡혀 유일본이 삭제되는 것 방지)
-function use(type){if(source&&source!==type)reset();source=type}
-function reset(){files=[];roots=[];groups=[];source='';render();update()}
-function update(){$('count').textContent=files.length?`${files.length}개 파일, ${size(files.reduce((s,f)=>s+f.file.size,0))}`:'선택한 파일이 없습니다.';$('scan').disabled=!files.length}
-function invalidate(){groups=[];render();update();say('검사 시작을 누르세요.')}
+  const $ = (id) => document.getElementById(id);
+  const folderList = $("folderList");
+  const groupList = $("groupList");
 
-async function walk(dir,path){
-  for await(const h of dir.values()){
-    if(h.kind==='directory')await walk(h,path+h.name+'/');
-    else files.push({file:await h.getFile(),path:path+h.name,handle:h,parent:dir});
-    say(`목록 읽는 중: ${files.length}개`);
-  }
-}
-$('pickDir').hidden=!window.showDirectoryPicker;
-$('pickDir').onclick=async()=>{
-  let dir;try{dir=await showDirectoryPicker({mode:'readwrite'})}catch{return}
-  use('handle');
-  for(const r of roots)if(await r.resolve(dir)||await dir.resolve(r))return say('이미 추가한 폴더와 겹칩니다. 다른 폴더를 선택하세요.');
-  lock(true);
-  try{await walk(dir,dir.name+'/');roots.push(dir);invalidate()}
-  catch(e){reset();say('폴더를 읽지 못했습니다: '+e.message)}
-  lock(false);
-};
-for(const id of['dirInput','fileInput'])$(id).onchange=e=>{
-  use('input');
-  const seen=new Set(files.map(key));
-  for(const file of e.target.files){const f={file,path:file.webkitRelativePath||file.name};if(!seen.has(key(f))){seen.add(key(f));files.push(f)}}
-  e.target.value='';invalidate();
-};
-$('clear').onclick=()=>{reset();say('목록을 비웠습니다.')};
-
-const hex=b=>Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
-const sha=b=>crypto.subtle.digest('SHA-256',b);
-// 큰 파일도 메모리를 적게 쓰도록 4MB씩 해시
-async function hash(blob){
-  const C=4<<20,parts=[];
-  for(let i=0;i<blob.size;i+=C){if(stop)throw new Error('stop');parts.push(hex(await sha(await blob.slice(i,i+C).arrayBuffer())))}
-  return hex(await sha(new TextEncoder().encode(parts.join(''))));
-}
-async function split(list,fn){
-  const m=new Map();
-  for(const f of list){
-    if(stop)throw new Error('stop');
-    let k;try{k=await fn(f)}catch(e){if(stop)throw e;f.failed=true;continue}
-    m.has(k)?m.get(k).push(f):m.set(k,[f]);
-  }
-  return[...m.values()].filter(g=>g.length>1);
-}
-function lock(v){busy=v;document.querySelectorAll('aside button,aside input,aside select,#tools button,#tools select').forEach(e=>e.disabled=v&&e.id!=='stop');if(!v){update();mark()}}
-
-$('scan').onclick=async()=>{
-  const mode=$('mode').value;
-  if(mode==='content'&&!window.crypto?.subtle)return say('내용 비교는 https 주소나 localhost에서 열어야 합니다.');
-  const exts=$('ext').value.toLowerCase().split(/[\s,.]+/).filter(Boolean),min=(+$('min').value||0)*1024;
-  const list=files.filter(f=>{f.failed=f.sel=false;return f.file.size>=min&&(!exts.length||exts.includes(f.file.name.split('.').pop().toLowerCase()))});
-  groups=[];render();stop=false;lock(true);$('stop').hidden=false;$('bar').hidden=false;$('bar').removeAttribute('value');
-  try{
-    const name=f=>f.file.name.normalize().toLowerCase();
-    if(mode!=='content')groups=await split(list,f=>mode==='name'?name(f):name(f)+'|'+f.file.size);
-    else{
-      const same=await split(list,f=>f.file.size),total=same.reduce((s,g)=>s+g.length,0);let n=0;
-      for(const g of same)for(const q of await split(g,async f=>{say(`비교 중: ${++n} / ${total}`);$('bar').value=n/total;return hex(await sha(await f.file.slice(0,65536).arrayBuffer()))}))
-        groups.push(...await split(q,f=>{say('전체 내용 확인 중: '+f.path);return hash(f.file)}));
+  function formatBytes(bytes) {
+    if (!bytes) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let value = bytes;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit += 1;
     }
-    groups.sort((a,b)=>b[0].file.size*(b.length-1)-a[0].file.size*(a.length-1));
-    const extra=groups.reduce((s,g)=>s+g.slice(1).reduce((t,f)=>t+f.file.size,0),0),bad=list.filter(f=>f.failed).length;
-    say((groups.length?`중복 ${groups.length}묶음, 정리하면 ${size(extra)} 확보`:'중복 파일이 없습니다.')+(bad?` (읽지 못한 파일 ${bad}개)`:'')+(mode!=='content'&&groups.length?' · 내용은 비교하지 않았으니 삭제 전에 확인하세요.':''));
-  }catch(e){say(e.message==='stop'?'검사를 중지했습니다.':'검사 오류: '+e.message)}
-  $('stop').hidden=$('bar').hidden=true;render();lock(false);
-};
-$('stop').onclick=()=>stop=true;
+    return `${value.toFixed(value >= 10 || unit === 0 ? 0 : 1)} ${units[unit]}`;
+  }
 
-function el(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
-function render(){
-  urls.forEach(URL.revokeObjectURL);urls=[];
-  const q=$('search').value.toLowerCase(),box=$('results');box.textContent='';$('confirm').hidden=true;
-  const shown=groups.filter(g=>g.some(f=>f.path.toLowerCase().includes(q)));
-  for(const g of shown.slice(0,200)){
-    const card=el('div','','group');card.append(el('h2',`${g[0].file.name} — ${g.length}개, 각 ${size(g[0].file.size)}`));
-    for(const f of g){
-      const row=el('label','','row'+(f.sel?' on':'')),c=el('input');c.type='checkbox';c.checked=f.sel;
-      c.disabled=busy;
-      c.onchange=()=>{if(c.checked&&g.filter(x=>!x.sel).length<2){c.checked=false;return say('묶음마다 파일 하나는 남겨야 합니다.')}f.sel=c.checked;row.classList.toggle('on',f.sel);$('confirm').hidden=true;mark()};
-      row.append(c);
-      if(f.file.type.startsWith('image/')){const i=el('img');i.loading='lazy';i.alt='';i.src=URL.createObjectURL(f.file);urls.push(i.src);row.append(i)}
-      const d=el('div',f.path);d.append(el('small',`${size(f.file.size)}, ${new Date(f.file.lastModified).toLocaleString('ko-KR')}`));row.append(d);card.append(row);
+  function formatDate(ms) {
+    if (!ms) return "-";
+    return new Date(ms).toLocaleString("ko-KR");
+  }
+
+  function options() {
+    return {
+      recursive: $("optRecursive").checked,
+      includeHidden: $("optHidden").checked,
+      includeEmpty: $("optEmpty").checked,
+      minSize: Number($("optMinSize").value) || 0,
+      type: $("optType").value,
+    };
+  }
+
+  function setProgress(visible, text, ratio) {
+    $("progressBox").hidden = !visible;
+    $("progressText").textContent = text || "";
+    $("progressBar").style.width = `${Math.max(0, Math.min(100, (ratio || 0) * 100))}%`;
+  }
+
+  function renderFolders() {
+    folderList.innerHTML = "";
+    const items = state.demo
+      ? [{ label: "샘플 데이터", demo: true }]
+      : state.folders.map((folder) => ({ label: folder.label, id: folder.id }));
+    if (!items.length) {
+      folderList.innerHTML = "<li>아직 폴더가 없습니다.</li>";
+      return;
     }
-    box.append(card);
-  }
-  if(shown.length>200)box.append(el('p','처음 200묶음만 표시합니다. 검색으로 좁혀 보세요. 자동 선택은 전체에 적용됩니다.'));
-  $('tools').hidden=!groups.length;mark();
-}
-const selected=()=>groups.flat().filter(f=>f.sel);
-function mark(){const s=selected();$('del').hidden=source!=='handle';$('del').disabled=busy||!s.length;$('del').textContent=s.length?`선택 삭제 (${s.length})`:'선택 삭제'}
-$('search').oninput=render;
-$('rule').onchange=e=>{
-  const r=e.target.value;if(!r)return;
-  for(const g of groups){
-    const keep=[...g].sort((a,b)=>r==='new'?b.file.lastModified-a.file.lastModified:r==='old'?a.file.lastModified-b.file.lastModified:a.path.length-b.path.length)[0];
-    g.forEach(f=>f.sel=r!=='none'&&f!==keep);
-  }
-  e.target.value='';render();
-};
-$('csv').onclick=()=>{
-  const cell=v=>'"'+String(v).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
-  const rows=[['묶음','삭제 선택','경로','바이트']];
-  groups.forEach((g,i)=>g.forEach(f=>rows.push([i+1,f.sel?'Y':'',f.path,f.file.size])));
-  const a=el('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv'}));
-  a.download='duplicates.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
-};
-$('del').onclick=()=>{$('confirmText').textContent=`${selected().length}개 파일을 삭제합니다. 휴지통을 거치지 않아 복구할 수 없습니다.`;$('confirm').hidden=false;$('confirm').scrollIntoView({block:'center'})};
-$('no').onclick=()=>$('confirm').hidden=true;
-const unchanged=async f=>{const n=await f.handle.getFile();return n.size===f.file.size&&n.lastModified===f.file.lastModified};
-$('yes').onclick=async()=>{
-  $('confirm').hidden=true;lock(true);let ok=0,fail=0;
-  for(const g of groups){
-    let keeper=false;for(const f of g.filter(x=>!x.sel))try{if(await unchanged(f)){keeper=true;break}}catch{}
-    for(const f of g.filter(x=>x.sel)){
-      try{if(!keeper||!await unchanged(f))throw 0;await f.parent.removeEntry(f.handle.name);files=files.filter(x=>x!==f);g.splice(g.indexOf(f),1);ok++}
-      catch{f.sel=false;fail++}
+    for (const item of items) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${item.label}</span>`;
+      if (!item.demo) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = "빼기";
+        btn.addEventListener("click", () => {
+          state.folders = state.folders.filter((folder) => folder.id !== item.id);
+          state.browserEntries = state.browserEntries.filter((entry) => entry.folderId !== item.id);
+          renderFolders();
+        });
+        li.appendChild(btn);
+      }
+      folderList.appendChild(li);
     }
   }
-  groups=groups.filter(g=>g.length>1);lock(false);render();say(`${ok}개 삭제`+(fail?`, ${fail}개는 변경됐거나 권한이 없어 남겨 두었습니다.`:'했습니다.'));
-};
+
+  function fileKey(file) {
+    return file.path;
+  }
+
+  function recommendKeepers(strategy) {
+    state.keepers.clear();
+    for (const group of state.groups) {
+      const files = [...group.files];
+      files.sort((a, b) => {
+        if (strategy === "newest") return b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path, "ko");
+        if (strategy === "oldest") return a.mtimeMs - b.mtimeMs || a.path.localeCompare(b.path, "ko");
+        return a.path.length - b.path.length || a.path.localeCompare(b.path, "ko");
+      });
+      state.keepers.set(group.id, files[0].path);
+    }
+  }
+
+  function applyAutoSelect(strategy) {
+    if (!state.groups.length) return;
+    recommendKeepers(strategy);
+    state.selected.clear();
+    for (const group of state.groups) {
+      const keeper = state.keepers.get(group.id);
+      for (const file of group.files) {
+        if (file.path !== keeper) state.selected.add(file.path);
+      }
+    }
+    renderGroups();
+  }
+
+  function selectedBytes() {
+    let total = 0;
+    for (const group of state.groups) {
+      for (const file of group.files) {
+        if (state.selected.has(file.path)) total += file.size;
+      }
+    }
+    return total;
+  }
+
+  function updateStats() {
+    const result = state.result || { filesScanned: 0, groupCount: 0, wastedBytes: 0 };
+    $("statFiles").textContent = String(result.filesScanned || 0);
+    $("statGroups").textContent = String(result.groupCount || 0);
+    $("statWasted").textContent = formatBytes(result.wastedBytes || 0);
+    $("statSelected").textContent = `${state.selected.size}개 · ${formatBytes(selectedBytes())}`;
+    $("trashBtn").disabled = state.selected.size === 0;
+  }
+
+  function renderGroups() {
+    const hasGroups = state.groups.length > 0;
+    $("emptyState").hidden = hasGroups;
+    groupList.innerHTML = "";
+    for (const group of state.groups) {
+      const keeper = state.keepers.get(group.id);
+      const card = document.createElement("article");
+      card.className = "group";
+      card.innerHTML = `
+        <header>
+          <div>
+            <strong>${group.count}개 같은 파일</strong>
+            <div class="path">${formatBytes(group.size)} · 정리하면 ${formatBytes(group.wasted)} 확보</div>
+          </div>
+          <small>${group.hash.slice(0, 12)}</small>
+        </header>
+      `;
+      for (const file of group.files) {
+        const row = document.createElement("label");
+        row.className = `file-row${state.activePath === file.path ? " active" : ""}`;
+        row.innerHTML = `
+          <input type="checkbox" ${state.selected.has(file.path) ? "checked" : ""} />
+          <div>
+            <div>${file.name} ${file.path === keeper ? '<span class="badge">남김</span>' : ""}</div>
+            <div class="path">${file.path}</div>
+          </div>
+          <div>${formatDate(file.mtimeMs)}</div>
+        `;
+        const checkbox = row.querySelector("input");
+        checkbox.addEventListener("click", (event) => event.stopPropagation());
+        checkbox.addEventListener("change", () => {
+          if (checkbox.checked) {
+            const selectedInGroup = group.files.filter((item) => item.path === file.path || state.selected.has(item.path));
+            if (selectedInGroup.length >= group.files.length) {
+              checkbox.checked = false;
+              alert("묶음마다 파일 하나는 남겨 두어야 합니다.");
+              return;
+            }
+            state.selected.add(file.path);
+          } else {
+            state.selected.delete(file.path);
+          }
+          updateStats();
+        });
+        row.addEventListener("click", () => showPreview(file));
+        card.appendChild(row);
+      }
+      groupList.appendChild(card);
+    }
+    updateStats();
+  }
+
+  async function showPreview(file) {
+    state.activePath = file.path;
+    renderGroups();
+    const box = $("previewBox");
+    const meta = $("previewMeta");
+    meta.innerHTML = `
+      <div><dt>이름</dt><dd>${file.name}</dd></div>
+      <div><dt>경로</dt><dd>${file.path}</dd></div>
+      <div><dt>크기</dt><dd>${formatBytes(file.size)}</dd></div>
+      <div><dt>수정한 날짜</dt><dd>${formatDate(file.mtimeMs)}</dd></div>
+    `;
+
+    const image = /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(file.name);
+    if (!image) {
+      box.innerHTML = "<p>이 파일은 사진 미리 보기를 지원하지 않습니다.</p>";
+      return;
+    }
+
+    let src = "";
+    if (file.previewUrl) src = file.previewUrl;
+    else if (file.blob) src = URL.createObjectURL(file.blob);
+    else if (state.localScan) src = `./api/preview?path=${encodeURIComponent(file.path)}`;
+    else if (state.demo) src = `./demo/${file.path}`;
+
+    if (!src) {
+      box.innerHTML = "<p>미리 보기를 불러올 수 없습니다.</p>";
+      return;
+    }
+    box.innerHTML = `<img alt="${file.name}" src="${src}" />`;
+  }
+
+  function attachBlobs(result) {
+    const byPath = new Map(state.browserEntries.map((entry) => [entry.path, entry]));
+    for (const group of result.groups) {
+      for (const file of group.files) {
+        const entry = byPath.get(file.path);
+        if (entry) {
+          file.blob = entry.blob;
+          file.handle = entry.handle;
+        }
+        if (state.demo) file.previewUrl = `./demo/${file.path}`;
+      }
+    }
+    return result;
+  }
+
+  function clearPreview() {
+    state.activePath = "";
+    $("previewBox").innerHTML = "<p>목록에서 파일을 누르면 여기에 표시됩니다.</p>";
+    $("previewMeta").innerHTML = "";
+  }
+
+  function showResult(result) {
+    state.result = attachBlobs(result);
+    state.groups = result.groups;
+    state.selected.clear();
+    clearPreview();
+    recommendKeepers("newest");
+    applyAutoSelect("newest");
+    setProgress(false);
+  }
+
+  async function hashBrowserFile(entry, full) {
+    if (full) return TwinHash.hashBlob(entry.blob);
+    return TwinHash.partialHash(entry.blob);
+  }
+
+  async function scanBrowser(entries, opts, signal, onProgress) {
+    const started = Date.now();
+    const files = entries.filter((entry) => {
+      if (!opts.recursive && entry.path.split("/").length > 2) return false;
+      if (!opts.includeEmpty && entry.size === 0) return false;
+      if (entry.size < opts.minSize) return false;
+      if (!opts.includeHidden && entry.path.split("/").some((part) => part.startsWith("."))) return false;
+      if (!matchesType(entry.name, opts.type)) return false;
+      return true;
+    });
+
+    onProgress({ phase: "scan", scanned: files.length, current: "" });
+    const bySize = groupBy(files, (file) => file.size).filter((group) => group.length > 1);
+    const candidates = bySize.flat();
+    let hashed = 0;
+    for (const file of candidates) {
+      if (signal.aborted) throw cancelError();
+      while (state.paused) await new Promise((resolve) => setTimeout(resolve, 120));
+      file.partial = await hashBrowserFile(file, false);
+      hashed += 1;
+      onProgress({ phase: "partial", scanned: files.length, candidates: candidates.length, hashed, current: file.path });
+    }
+
+    const partialGroups = groupBy(
+      candidates.filter((file) => file.partial),
+      (file) => `${file.size}:${file.partial}`
+    ).filter((group) => group.length > 1);
+    const fullCandidates = partialGroups.flat();
+    hashed = 0;
+    for (const file of fullCandidates) {
+      if (signal.aborted) throw cancelError();
+      while (state.paused) await new Promise((resolve) => setTimeout(resolve, 120));
+      file.hash = file.size <= 128 * 1024 ? file.partial : await hashBrowserFile(file, true);
+      hashed += 1;
+      onProgress({ phase: "hash", scanned: files.length, candidates: fullCandidates.length, hashed, current: file.path });
+    }
+
+    const groups = groupBy(
+      fullCandidates.filter((file) => file.hash),
+      (file) => `${file.size}:${file.hash}`
+    )
+      .filter((group) => group.length > 1)
+      .map((group, index) => {
+        const sorted = [...group].sort((a, b) => a.path.localeCompare(b.path, "ko"));
+        return {
+          id: `g${index + 1}`,
+          hash: sorted[0].hash,
+          size: sorted[0].size,
+          count: sorted.length,
+          wasted: sorted[0].size * (sorted.length - 1),
+          files: sorted.map((file) => ({
+            path: file.path,
+            name: file.name,
+            size: file.size,
+            mtimeMs: file.mtimeMs,
+            ext: file.ext,
+            blob: file.blob,
+            handle: file.handle,
+          })),
+        };
+      })
+      .sort((a, b) => b.wasted - a.wasted || b.count - a.count);
+
+    return {
+      filesScanned: files.length,
+      groupCount: groups.length,
+      duplicateFiles: groups.reduce((sum, group) => sum + group.count, 0),
+      wastedBytes: groups.reduce((sum, group) => sum + group.wasted, 0),
+      elapsedMs: Date.now() - started,
+      groups,
+      errors: [],
+    };
+  }
+
+  function groupBy(items, keyFn) {
+    const map = new Map();
+    for (const item of items) {
+      const key = keyFn(item);
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push(item);
+    }
+    return [...map.values()];
+  }
+
+  function matchesType(name, type) {
+    const ext = `.${name.split(".").pop()}`.toLowerCase();
+    const map = {
+      image: [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".heic"],
+      video: [".mp4", ".mov", ".mkv", ".avi", ".webm"],
+      audio: [".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a"],
+      document: [".pdf", ".doc", ".docx", ".hwp", ".hwpx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".md", ".csv"],
+      archive: [".zip", ".rar", ".7z", ".tar", ".gz"],
+    };
+    return type === "all" || (map[type] || []).includes(ext);
+  }
+
+  function cancelError() {
+    const error = new Error("검사가 취소되었습니다.");
+    error.code = "CANCELLED";
+    return error;
+  }
+
+  async function walkDirectory(handle, prefix, recursive, bucket) {
+    for await (const [name, child] of handle.entries()) {
+      const path = `${prefix}/${name}`;
+      if (child.kind === "directory") {
+        if (recursive) await walkDirectory(child, path, recursive, bucket);
+      } else {
+        const blob = await child.getFile();
+        bucket.push({
+          path,
+          name,
+          size: blob.size,
+          mtimeMs: blob.lastModified,
+          ext: name.includes(".") ? `.${name.split(".").pop()}`.toLowerCase() : "",
+          blob,
+          handle: child,
+        });
+      }
+    }
+  }
+
+  async function loadDemoEntries() {
+    const manifest = await fetch("./demo-manifest.json").then((res) => res.json());
+    const entries = [];
+    for (const item of manifest) {
+      const blob = await fetch(`./demo/${item.path}`).then((res) => res.blob());
+      const name = item.path.split("/").pop();
+      entries.push({
+        path: item.path,
+        name,
+        size: blob.size,
+        mtimeMs: Date.now(),
+        ext: name.includes(".") ? `.${name.split(".").pop()}`.toLowerCase() : "",
+        blob,
+      });
+    }
+    return entries;
+  }
+
+  async function startScan() {
+    if (state.scanning) return;
+    const opts = options();
+    state.abort = new AbortController();
+    state.scanning = true;
+    state.paused = false;
+    $("scanBtn").disabled = true;
+    $("pauseBtn").disabled = false;
+    $("cancelBtn").disabled = false;
+    setProgress(true, "검사를 시작합니다", 0.05);
+
+    try {
+      let result;
+      if (state.localScan && state.folders.some((folder) => folder.kind === "path") && !state.demo) {
+        result = await scanOnServer(state.folders.filter((folder) => folder.kind === "path").map((folder) => folder.path), opts);
+      } else {
+        let entries = state.browserEntries;
+        if (state.demo) entries = await loadDemoEntries();
+        if (!entries.length) {
+          alert("검사할 폴더를 먼저 선택하세요.");
+          return;
+        }
+        result = await scanBrowser(entries, opts, state.abort.signal, onScanProgress);
+      }
+      showResult(result);
+    } catch (error) {
+      setProgress(true, error.message, 0);
+      if (error.code !== "CANCELLED") alert(error.message);
+    } finally {
+      state.scanning = false;
+      $("scanBtn").disabled = false;
+      $("pauseBtn").disabled = true;
+      $("cancelBtn").disabled = true;
+      $("pauseBtn").textContent = "일시정지";
+    }
+  }
+
+  function onScanProgress(progress) {
+    if (progress.phase === "scan") {
+      setProgress(true, `파일 ${progress.scanned}개 찾는 중`, 0.2);
+    } else if (progress.phase === "partial") {
+      const ratio = progress.candidates ? progress.hashed / progress.candidates : 1;
+      setProgress(true, `빠른 비교 ${progress.hashed}/${progress.candidates}`, 0.2 + ratio * 0.35);
+    } else {
+      const ratio = progress.candidates ? progress.hashed / progress.candidates : 1;
+      setProgress(true, `내용 확인 ${progress.hashed}/${progress.candidates}`, 0.55 + ratio * 0.4);
+    }
+  }
+
+  async function scanOnServer(paths, opts) {
+    const response = await fetch("./api/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paths, options: opts }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({ error: "검사를 시작하지 못했습니다." }));
+      throw new Error(data.error);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let result = null;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop();
+      for (const part of parts) {
+        const event = /event: (.+)/.exec(part)?.[1];
+        const data = JSON.parse(/data: (.+)/.exec(part)?.[1] || "{}");
+        if (event === "progress") onScanProgress(data);
+        if (event === "done") result = data;
+        if (event === "error") {
+          const error = new Error(data.error);
+          if (data.cancelled) error.code = "CANCELLED";
+          throw error;
+        }
+      }
+    }
+    if (!result) throw new Error("검사 결과를 받지 못했습니다.");
+    return result;
+  }
+
+  async function pickFolder() {
+    state.demo = false;
+    if (window.showDirectoryPicker) {
+      const handle = await window.showDirectoryPicker({ mode: "readwrite" }).catch(() => null);
+      if (!handle) return;
+      const id = `dir-${Date.now()}`;
+      const entries = [];
+      await walkDirectory(handle, handle.name, $("optRecursive").checked, entries);
+      entries.forEach((entry) => {
+        entry.folderId = id;
+      });
+      state.folders.push({ id, kind: "browser", label: handle.name });
+      state.browserEntries.push(...entries);
+      renderFolders();
+      return;
+    }
+    $("dirInput").click();
+  }
+
+  $("dirInput").addEventListener("change", (event) => {
+    const files = [...event.target.files];
+    if (!files.length) return;
+    state.demo = false;
+    const id = `dir-${Date.now()}`;
+    const rootName = files[0].webkitRelativePath.split("/")[0] || "선택한 폴더";
+    state.folders.push({ id, kind: "browser", label: rootName });
+    for (const file of files) {
+      state.browserEntries.push({
+        folderId: id,
+        path: file.webkitRelativePath || file.name,
+        name: file.name,
+        size: file.size,
+        mtimeMs: file.lastModified,
+        blob: file,
+      });
+    }
+    renderFolders();
+    event.target.value = "";
+  });
+
+  $("pathForm").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const value = $("pathInput").value.trim();
+    if (!value) return;
+    state.demo = false;
+    state.folders.push({ id: `path-${Date.now()}`, kind: "path", label: value, path: value });
+    $("pathInput").value = "";
+    renderFolders();
+  });
+
+  $("pickFolderBtn").addEventListener("click", () => pickFolder().catch((error) => alert(error.message)));
+  $("demoBtn").addEventListener("click", () => {
+    state.demo = true;
+    state.folders = [];
+    state.browserEntries = [];
+    $("optMinSize").value = "0";
+    renderFolders();
+  });
+  $("scanBtn").addEventListener("click", startScan);
+  $("pauseBtn").addEventListener("click", async () => {
+    if (!state.scanning) return;
+    if (state.localScan && !state.demo) {
+      await fetch(state.paused ? "./api/scan/resume" : "./api/scan/pause", { method: "POST" });
+    }
+    state.paused = !state.paused;
+    $("pauseBtn").textContent = state.paused ? "이어하기" : "일시정지";
+  });
+  $("cancelBtn").addEventListener("click", async () => {
+    state.abort?.abort();
+    if (state.localScan) await fetch("./api/scan/cancel", { method: "POST" });
+  });
+  $("keepNewestBtn").addEventListener("click", () => applyAutoSelect("newest"));
+  $("keepOldestBtn").addEventListener("click", () => applyAutoSelect("oldest"));
+  $("keepShortBtn").addEventListener("click", () => applyAutoSelect("short"));
+  $("clearSelBtn").addEventListener("click", () => {
+    state.selected.clear();
+    renderGroups();
+  });
+  $("exportBtn").addEventListener("click", () => {
+    if (!state.groups.length) return;
+    const rows = [["group", "hash", "size", "path", "selected"]];
+    for (const group of state.groups) {
+      for (const file of group.files) {
+        rows.push([group.id, group.hash, group.size, file.path, state.selected.has(file.path) ? "yes" : "no"]);
+      }
+    }
+    const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = "twin-scan-duplicates.csv";
+    link.click();
+  });
+
+  $("trashBtn").addEventListener("click", async () => {
+    const dialog = $("confirmDialog");
+    $("confirmText").textContent = `${state.selected.size}개 파일을 휴지통으로 보냅니다. 묶음마다 파일 하나는 그대로 남습니다.`;
+    const choice = await new Promise((resolve) => {
+      dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true });
+      dialog.showModal();
+    });
+    if (choice !== "ok") return;
+
+    const paths = [...state.selected];
+    try {
+      if (state.localScan && !state.demo && state.folders.some((folder) => folder.kind === "path")) {
+        const response = await fetch("./api/trash", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ paths }),
+        });
+        const data = await response.json();
+        if (data.failed?.length) alert(`${data.failed.length}개 파일은 옮기지 못했습니다.`);
+      } else {
+        let removed = 0;
+        for (const group of state.groups) {
+          for (const file of group.files) {
+            if (!state.selected.has(file.path) || !file.handle?.remove) continue;
+            await file.handle.remove();
+            removed += 1;
+          }
+        }
+        if (!removed) {
+          alert("이 브라우저에서는 파일을 바로 지울 수 없습니다. 폴더 선택으로 권한을 허용하거나, 내려받은 프로그램에서 경로로 검사하세요.");
+          return;
+        }
+      }
+      state.groups = state.groups
+        .map((group) => ({
+          ...group,
+          files: group.files.filter((file) => !state.selected.has(file.path)),
+        }))
+        .filter((group) => group.files.length > 1)
+        .map((group) => ({
+          ...group,
+          count: group.files.length,
+          wasted: group.size * (group.files.length - 1),
+        }));
+      state.selected.clear();
+      if (state.result) {
+        state.result.groups = state.groups;
+        state.result.groupCount = state.groups.length;
+        state.result.wastedBytes = state.groups.reduce((sum, group) => sum + group.wasted, 0);
+      }
+      renderGroups();
+    } catch (error) {
+      alert(error.message);
+    }
+  });
+
+  $("themeBtn").addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next === "light" ? "" : "dark";
+    $("themeBtn").textContent = next === "dark" ? "밝게" : "어둡게";
+  });
+
+  async function boot() {
+    renderFolders();
+    updateStats();
+    try {
+      const health = await fetch("./api/health").then((res) => res.json());
+      state.localScan = Boolean(health.localScan);
+    } catch {
+      state.localScan = false;
+    }
+    if (state.localScan) {
+      $("pathForm").hidden = false;
+      $("modeHint").textContent = "폴더를 고르거나 경로를 입력한 뒤 검사를 시작하세요.";
+    } else {
+      $("modeHint").textContent = "브라우저에서 폴더를 선택하면 파일이 이 컴퓨터 안에서만 비교됩니다.";
+      $("sourceLink").hidden = false;
+    }
+    const zip = await fetch("./twin-scan-source.zip", { method: "HEAD" }).catch(() => null);
+    $("sourceLink").hidden = !(zip && zip.ok);
+  }
+
+  boot();
+})();
